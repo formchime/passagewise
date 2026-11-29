@@ -43,6 +43,8 @@ export function formatMeta(item: Highlight): string {
 		parts.push(`loc. ${item.location.start}${end}`);
 	}
 	if (item.chapter) parts.push(item.chapter);
+	// Highlight colour is shown for Moon+ Reader only (other formats keep their 0.1.0 layout).
+	if (item.color && item.source === 'moonreader-mrexpt') parts.push(item.color);
 	if (item.addedAt) parts.push(item.addedAt.slice(0, 10));
 	else if (item.addedAtRaw) parts.push(item.addedAtRaw);
 	return parts.join(' · ');

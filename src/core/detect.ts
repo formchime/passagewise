@@ -4,11 +4,16 @@ import { looksLikeKindleHtml, parseKindleHtml } from './parseKindleHtml';
 import { looksLikeKoreaderJson, looksLikeKoreaderLua, parseKoreaderJson, parseKoreaderLua } from './parseKoreader';
 import { looksLikeKoboSqlite, parseKoboSqlite } from './parseKobo';
 import { isSqliteHeader } from './sqlite';
+import { looksLikeMoonReaderTxt, looksLikeMrexpt, parseMoonReaderMrexpt, parseMoonReaderTxt } from './parseMoonReader';
 
 export type DetectedFormat = HighlightSource | 'unknown';
 
 export function detectFormat(raw: string, fileName?: string): DetectedFormat {
 	if (fileName && /\.(sqlite|sqlite3|db)$/i.test(fileName)) return 'kobo-sqlite';
+	if (looksLikeMrexpt(raw, fileName)) return 'moonreader-mrexpt';
+	if (looksLikeMoonReaderTxt(raw)) return 'moonreader-txt';
+	// A Markdown note is only read when it holds a Moon+ Reader share (checked above).
+	if (fileName && /\.md$/i.test(fileName)) return 'unknown';
 	if (looksLikeKindleHtml(raw, fileName)) return 'kindle-html';
 	if (looksLikeKoreaderLua(raw, fileName)) return 'koreader-lua';
 	if (looksLikeKoreaderJson(raw, fileName)) return 'koreader-json';
@@ -43,6 +48,8 @@ export function parseImport(raw: string, fileName?: string): { format: DetectedF
 	if (format === 'koreader-lua') return { format, result: parseKoreaderLua(raw) };
 	if (format === 'koreader-json') return { format, result: parseKoreaderJson(raw) };
 	if (format === 'kindle-clippings') return { format, result: parseKindleClippings(raw) };
+	if (format === 'moonreader-mrexpt') return { format, result: parseMoonReaderMrexpt(raw) };
+	if (format === 'moonreader-txt') return { format, result: parseMoonReaderTxt(raw) };
 	if (format === 'kobo-sqlite') {
 		return { format, result: { highlights: [], issues: [{ message: 'This Kobo database must be read as a binary file' }] } };
 	}
@@ -56,5 +63,6 @@ export function parseBinaryImport(data: ArrayBuffer | Uint8Array, fileName?: str
 }
 
 export function isProFormat(format: DetectedFormat): boolean {
-	return format === 'koreader-lua' || format === 'koreader-json' || format === 'kobo-sqlite';
+	return format === 'koreader-lua' || format === 'koreader-json' || format === 'kobo-sqlite'
+		|| format === 'moonreader-mrexpt' || format === 'moonreader-txt';
 }

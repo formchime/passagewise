@@ -33,9 +33,9 @@ const DEFAULTS: Settings = {
 	index: {},
 };
 
-const IMPORT_EXTENSIONS = new Set(['txt', 'html', 'htm', 'json', 'lua', 'sqlite', 'sqlite3', 'db']);
-const ACCEPT = '.txt,.html,.htm,.json,.lua,.sqlite,.sqlite3,.db';
-const SUPPORTED_HINT = 'Passagewise reads Kindle My Clippings.txt, Kindle notebook HTML, KOReader .lua or .json, and KoboReader.sqlite.';
+const IMPORT_EXTENSIONS = new Set(['txt', 'html', 'htm', 'json', 'lua', 'sqlite', 'sqlite3', 'db', 'mrexpt']);
+const ACCEPT = '.txt,.html,.htm,.json,.lua,.sqlite,.sqlite3,.db,.mrexpt';
+const SUPPORTED_HINT = 'Passagewise reads Kindle My Clippings.txt, Kindle notebook HTML, KOReader .lua or .json, KoboReader.sqlite, and Moon+ Reader .mrexpt or shared TXT.';
 
 const httpPost: HttpPost = async (url, body) => {
 	const res = await requestUrl({ url, method: 'POST', contentType: 'application/json', body: JSON.stringify(body), throw: false });
@@ -116,6 +116,7 @@ function describeFile(file: TFile, pro: boolean): string {
 	if (ext === 'lua') return `KOReader${tag}`;
 	if (ext === 'json') return `KOReader JSON${tag}`;
 	if (ext === 'sqlite' || ext === 'sqlite3' || ext === 'db') return `Kobo database${tag}`;
+	if (ext === 'mrexpt') return `Moon+ Reader${tag}`;
 	return '';
 }
 
@@ -130,6 +131,8 @@ function formatLabel(format: DetectedFormat): string {
 		case 'koreader-lua':
 		case 'koreader-json': return 'KOReader';
 		case 'kobo-sqlite': return 'Kobo';
+		case 'moonreader-mrexpt':
+		case 'moonreader-txt': return 'Moon+ Reader';
 		default: return 'export';
 	}
 }
@@ -164,7 +167,8 @@ export default class PassagewisePlugin extends Plugin {
 			name: 'Import highlights from the current file',
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
-				if (!file || !IMPORT_EXTENSIONS.has(file.extension.toLowerCase())) return false;
+				// A Markdown note counts too: Moon+ Reader's "Share notes & highlights (TXT)" can be shared straight into a note.
+				if (!file || !(IMPORT_EXTENSIONS.has(file.extension.toLowerCase()) || file.extension.toLowerCase() === 'md')) return false;
 				if (!checking) void this.importVaultFile(file);
 				return true;
 			},
@@ -205,7 +209,8 @@ export default class PassagewisePlugin extends Plugin {
 	/** System file picker (desktop file dialog, Files app on iOS/Android). The file is read once and not copied into the vault. */
 	pickDeviceFile() {
 		activeDocument.querySelectorAll('input.passagewise-file-input').forEach((el) => el.remove());
-		const input = activeDocument.body.createEl('input', { type: 'file', attr: { accept: ACCEPT }, cls: 'passagewise-file-input' });
+		// Android maps `accept` to MIME types; .mrexpt has none, so a filter could grey the file out. Show every file there.
+		const input = activeDocument.body.createEl('input', { type: 'file', attr: Platform.isAndroidApp ? {} : { accept: ACCEPT }, cls: 'passagewise-file-input' });
 		const cleanup = () => input.remove();
 		input.addEventListener('change', () => {
 			const file = input.files?.[0];

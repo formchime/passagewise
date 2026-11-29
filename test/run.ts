@@ -12,6 +12,8 @@ import { VaultLike } from '../src/core/model';
 import { bookKey } from '../src/core/text';
 import { emptyResultMessage, importSummary } from '../src/core/summary';
 import { parseLuaValue } from '../src/core/parseLua';
+import { moonColourHex, moonColourName, moonTime, parseMoonReaderMrexpt, parseMoonReaderTxt } from '../src/core/parseMoonReader';
+import { renderItem } from '../src/core/notes';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
 import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
@@ -29,6 +31,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 	const run = Promise.resolve().then(fn);
 	return run.then(() => {
 		passed += 1;
+		if (process.env.VERBOSE) console.log(`ok - ${name}`);
 	}).catch((err) => {
 		failed += 1;
 		failures.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -666,6 +669,131 @@ jobs.push(test('License: shipped IDs are configured; CHECKOUT_READY is on; benef
 	const forged = new LicenseManager({ ...EMPTY_LICENSE, status: 'valid', lastValidatedAt: Date.now(), activationId: 'a' }, cfg, polar(cfg.benefitId), () => Date.now(), async () => {});
 	assert(!forged.isPro(), 'hand-edited data.json without a key must not unlock');
 	eq(await checkRegion(async () => ({ status: 200, json: { blocked: true } }), 10, () => new Promise(() => {})), 'blocked');
+}));
+
+
+// ---- Moon+ Reader (added 2026-11-29, branch feat/moonreader-import) ----
+
+jobs.push(test('Moon+ .mrexpt: fields, reading order, note, <BR>, colour, bookmark, note-only', () => {
+	const { highlights, issues } = parseMoonReaderMrexpt(fixture('moonreader-alice.mrexpt'));
+	eq(issues.length, 0, `issues: ${issues.map((i) => i.message).join('; ')}`);
+	eq(highlights.length, 8);
+	assert(highlights.every((h) => h.title === "Alice's Adventures in Wonderland"), 'file extension dropped from the title');
+	assert(highlights.every((h) => h.source === 'moonreader-mrexpt' && h.authors === ''));
+	eq(highlights[0].text.slice(0, 26), 'Alice was beginning to get', 'sorted by chapter/position, not file order');
+	eq(highlights[highlights.length - 1].text, '"Then you should say what you mean," the March Hare went on.');
+	const book = highlights.find((h) => h.text.startsWith('and what is the use'))!;
+	eq(book.note, 'Pictures matter.\nSo do conversations.', '<BR> in a note becomes a line break');
+	eq(book.color, 'orange');
+	const bat = highlights.find((h) => h.text.startsWith('Twinkle'))!;
+	eq(bat.text, "Twinkle, twinkle, little bat!\nHow I wonder what you're at!");
+	eq(bat.color, 'yellow');
+	eq(highlights.find((h) => h.text.startsWith('Curiouser'))!.color, 'blue, underline');
+	eq(highlights.filter((h) => h.kind === 'bookmark').length, 1, 'length 0 is a bookmark');
+	const noteOnly = highlights.find((h) => h.kind === 'note')!;
+	eq(noteOnly.note, 'Re-read the Caucus-race chapter later.');
+	eq(noteOnly.text, '');
+	const first = highlights[0];
+	const local = new Date(1731585600000);
+	const expectDay = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`;
+	eq(first.addedAt?.slice(0, 10), expectDay, 'ms timestamp → local date (2024-11-14 in most time zones)');
+	eq(first.addedAtRaw, '1731585600000');
+}));
+
+jobs.push(test('Moon+ colour and time helpers', () => {
+	eq(moonColourHex(-256), '#ffff00');
+	eq(moonColourHex(-28160), '#ff9200');
+	eq(moonColourName(-11751600), 'green');
+	eq(moonColourName(-8355712), '#808080', 'grey has no name');
+	eq(moonTime(0), undefined);
+	eq(moonTime(-5), undefined);
+	assert(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(moonTime(1731585600000) || ''));
+}));
+
+jobs.push(test('Moon+ .mrexpt: detection, Pro tier, repeat merged, note rendering', async () => {
+	eq(detectFormat(fixture('moonreader-alice.mrexpt'), 'Alice.mrexpt'), 'moonreader-mrexpt');
+	eq(detectFormat(fixture('moonreader-alice.mrexpt'), 'renamed.txt'), 'moonreader-mrexpt', 'detected by header, not only by extension');
+	assert(isProFormat('moonreader-mrexpt') && isProFormat('moonreader-txt'), 'Moon+ is a Pro format like KOReader and Kobo');
+	const { result } = parseImport(fixture('moonreader-alice.mrexpt'), 'Alice.mrexpt');
+	const deduped = dedupeHighlights(result.highlights);
+	eq(deduped.skipped, 1, 'exact repeat (another Moon+ id, same text) is merged');
+	const vault = new MemoryVault();
+	const report = await syncHighlights(deduped.highlights, vault, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} });
+	eq(report.createdNotes, 1);
+	eq(report.newHighlights, 6);
+	eq(report.skippedBookmarks, 1);
+	const note = vault.files.get("Highlights/Alice's Adventures in Wonderland.md")!;
+	assert(note.includes('> Twinkle, twinkle, little bat!\n> How I wonder'), 'multi-line quote');
+	assert(note.includes('Pictures matter.\nSo do conversations.'), 'attached note under the quote');
+	assert(/\norange · 2024-11-\d\d \^pw-/.test(note), `meta line with colour: ${note}`);
+	assert(!note.includes('authors:'), 'no empty authors property');
+	const again = await syncHighlights(dedupeHighlights(parseMoonReaderMrexpt(fixture('moonreader-alice.mrexpt')).highlights).highlights, vault, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: report.index });
+	eq(again.newHighlights, 0, 're-import adds nothing');
+	eq(again.unchangedNotes, 1);
+}));
+
+jobs.push(test('Moon+ .mrexpt: truncated and wrong files', () => {
+	const cut = parseMoonReaderMrexpt(fixture('moonreader-truncated.mrexpt'));
+	eq(cut.highlights.length, 2, 'complete records are kept');
+	eq(cut.issues.length, 1, 'cut-off record reported');
+	const none = parseMoonReaderMrexpt('36\nindent:false\ntrim:false\n');
+	assert(none.damaged && none.highlights.length === 0);
+	eq(parseMoonReaderMrexpt('').issues[0].message, 'The file is empty');
+}));
+
+jobs.push(test('Moon+ shared TXT: header, chapters, trailing note, nested brackets', () => {
+	const { highlights, issues, warnings } = parseMoonReaderTxt(fixture('moonreader-alice-share.txt'));
+	eq(issues.length, 0);
+	eq(warnings, undefined);
+	eq(highlights.length, 5);
+	assert(highlights.every((h) => h.title === "Alice's Adventures in Wonderland" && h.authors === 'Lewis Carroll'));
+	eq(highlights[0].chapter, 'Chapter I. Down the Rabbit-Hole');
+	eq(highlights[1].text, 'and what is the use of a book, thought Alice, without pictures or conversations?');
+	eq(highlights[1].note, 'Pictures matter. So do conversations.');
+	eq(highlights[3].text, "Who in the world am I? Ah, that's the great puzzle!");
+	eq(highlights[3].note, 'Identity question (again)');
+	eq(highlights[4].chapter, 'Chapter VII. A Mad Tea-Party');
+	eq(highlights[4].note, '');
+	eq(detectFormat(fixture('moonreader-alice-share.txt'), 'Alice.txt'), 'moonreader-txt');
+	eq(renderItem(highlights[0]).split('\n').pop()!.startsWith('Chapter I. Down the Rabbit-Hole ^pw-'), true);
+}));
+
+jobs.push(test('Moon+ shared TXT: book without notes keeps brackets; short share warns', () => {
+	const { highlights, warnings } = parseMoonReaderTxt(fixture('moonreader-pride-share.txt'));
+	eq(highlights.length, 2);
+	eq(highlights[1].text, 'The letter on the table was short and plain (only three lines, all of them polite)');
+	eq(highlights[1].note, '');
+	eq(highlights[0].authors, 'Jane Austen');
+	assert(warnings && warnings.length === 1 && warnings[0].includes('reported 3 highlights'), 'header count vs entries');
+}));
+
+jobs.push(test('Moon+ shared into a Markdown note; ordinary notes are not imported', () => {
+	eq(detectFormat(fixture('MoonReader Import.md'), 'MoonReader Import.md'), 'moonreader-txt');
+	const { result } = parseImport(fixture('MoonReader Import.md'), 'MoonReader Import.md');
+	eq(result.highlights.length, 1);
+	eq(result.highlights[0].text, "We're all mad here. I'm mad. You're mad.");
+	eq(detectFormat('# My note\n\nSome text (with brackets)\n', 'Note.md'), 'unknown');
+	eq(detectFormat('- Your Highlight on page 3 | location 1-2\n==========\n', 'Note.md'), 'unknown', '.md is never read as Kindle');
+}));
+
+jobs.push(test('Moon+ TXT after .mrexpt: same highlights are not added twice', async () => {
+	const vault = new MemoryVault();
+	const opts = { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} };
+	const first = await syncHighlights(dedupeHighlights(parseMoonReaderMrexpt(fixture('moonreader-alice.mrexpt')).highlights).highlights, vault, opts);
+	const second = await syncHighlights(dedupeHighlights(parseMoonReaderTxt(fixture('moonreader-alice-share.txt')).highlights).highlights, vault, { ...opts, index: first.index });
+	eq(second.booksWritten, 1);
+	eq(second.updatedNotes, 1, 'same note (book key is the title in both formats)');
+	eq(second.newHighlights, 1, 'only the TXT-only highlight is added');
+	const note = vault.files.get("Highlights/Alice's Adventures in Wonderland.md")!;
+	eq(note.split('Curiouser and curiouser!').length - 1, 1);
+	assert(note.includes("Who in the world am I?"));
+}));
+
+jobs.push(test('Moon+ does not change other formats: Kindle/KOReader meta has no colour', () => {
+	const lua = parseKoreaderLua(fixture('metadata.epub.lua')).highlights.find((h) => h.color);
+	if (lua) assert(!renderItem(lua).includes(lua.color + ' ^pw-'), 'KOReader colour stays hidden as in 0.1.0');
+	eq(detectFormat(fixture('clippings-en.txt'), 'My Clippings.txt'), 'kindle-clippings');
+	eq(detectFormat(fixture('koreader-single.json'), 'export.json'), 'koreader-json');
 }));
 
 void (async () => {

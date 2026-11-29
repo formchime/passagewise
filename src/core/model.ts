@@ -5,7 +5,9 @@ export type HighlightSource =
 	| 'kindle-html'
 	| 'koreader-lua'
 	| 'koreader-json'
-	| 'kobo-sqlite';
+	| 'kobo-sqlite'
+	| 'moonreader-mrexpt'
+	| 'moonreader-txt';
 
 export interface LocationRange {
 	start?: number;
