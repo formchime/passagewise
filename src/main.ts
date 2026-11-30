@@ -5,6 +5,8 @@ import { dedupeHighlights } from './core/dedupe';
 import { syncHighlights } from './core/notes';
 import { emptyResultMessage, importSummary } from './core/summary';
 import { isSqliteHeader } from './core/sqlite';
+import { looksLikeMoonReaderTxtHead } from './core/parseMoonReader';
+import { describeImportFile, shouldSniffTxt } from './core/fileLabel';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from './license/licenseManager';
 import { EMPTY_LICENSE, HttpPost, LicenseCache } from './license/types';
 import { KeyStore, selectKeyStore } from './license/keyStore';
@@ -80,8 +82,14 @@ class VaultBridge implements VaultLike {
 /** First row opens the system file picker; the rest are export files already in the vault. */
 type PickItem = { kind: 'device' } | { kind: 'vault'; file: TFile };
 
+/** Tells whether a vault .txt file is a Moon+ Reader shared TXT. `known` answers from the cache; `check` reads the file. */
+interface TxtSniffer {
+	known(file: TFile): boolean | undefined;
+	check(file: TFile): Promise<boolean>;
+}
+
 class ImportPickerModal extends FuzzySuggestModal<PickItem> {
-	constructor(app: App, private files: TFile[], private pro: boolean, private onChoose: (item: PickItem) => void) {
+	constructor(app: App, private files: TFile[], private pro: boolean, private sniffer: TxtSniffer, private onChoose: (item: PickItem) => void) {
 		super(app);
 		this.setPlaceholder('Choose a highlights file to import');
 		this.setInstructions([
@@ -101,23 +109,27 @@ class ImportPickerModal extends FuzzySuggestModal<PickItem> {
 		const item = match.item;
 		const hint = item.kind === 'device'
 			? (Platform.isMobile ? 'Pick an export from the Files app.' : 'For example My Clippings.txt on a connected Kindle.')
-			: describeFile(item.file, this.pro);
-		if (hint) el.createDiv({ cls: 'passagewise-suggestion-note', text: hint });
+			: describeFile(item.file, this.pro, this.sniffer.known(item.file) === true);
+		const note = el.createDiv({ cls: 'passagewise-suggestion-note', text: hint });
+		if (!hint) note.hide();
+		// A shared Moon+ Reader TXT has no tell-tale name, so look at the start of the file and label it once known.
+		if (item.kind === 'vault' && !hint && isSniffableTxt(item.file) && this.sniffer.known(item.file) === undefined) {
+			void this.sniffer.check(item.file).then((moon) => {
+				if (!moon || !note.isConnected) return;
+				note.setText(describeFile(item.file, this.pro, true));
+				note.show();
+			});
+		}
 	}
 	onChooseItem(item: PickItem): void { this.onChoose(item); }
 }
 
-function describeFile(file: TFile, pro: boolean): string {
-	const name = file.name.toLowerCase();
-	const ext = file.extension.toLowerCase();
-	const tag = pro ? '' : ' (Pro)';
-	if (/clippings/.test(name) && ext === 'txt') return 'Kindle clippings';
-	if (ext === 'html' || ext === 'htm') return 'Kindle notebook (HTML)';
-	if (ext === 'lua') return `KOReader${tag}`;
-	if (ext === 'json') return `KOReader JSON${tag}`;
-	if (ext === 'sqlite' || ext === 'sqlite3' || ext === 'db') return `Kobo database${tag}`;
-	if (ext === 'mrexpt') return `Moon+ Reader${tag}`;
-	return '';
+function describeFile(file: TFile, pro: boolean, moonTxt = false): string {
+	return describeImportFile(file.name, file.extension, pro, moonTxt);
+}
+
+function isSniffableTxt(file: TFile): boolean {
+	return shouldSniffTxt(file.name, file.extension, file.stat.size);
 }
 
 function sizeLabel(bytes: number): string {
@@ -193,6 +205,31 @@ export default class PassagewisePlugin extends Plugin {
 
 	isPro(): boolean { return this.license.isPro(); }
 
+	/** Moon+ Reader shared TXT check per vault file, kept while the file is unchanged. Only used to label the import list. */
+	private moonTxtCache = new Map<string, { mtime: number; size: number; moon: boolean }>();
+	private moonTxtPending = new Map<string, Promise<boolean>>();
+
+	private readonly txtSniffer: TxtSniffer = {
+		known: (file) => {
+			const hit = this.moonTxtCache.get(file.path);
+			return hit && hit.mtime === file.stat.mtime && hit.size === file.stat.size ? hit.moon : undefined;
+		},
+		check: (file) => {
+			const running = this.moonTxtPending.get(file.path);
+			if (running) return running;
+			const { mtime, size } = file.stat;
+			const job = this.app.vault.readBinary(file)
+				.then((data) => looksLikeMoonReaderTxtHead(data), () => false)
+				.then((moon) => {
+					this.moonTxtCache.set(file.path, { mtime, size, moon });
+					this.moonTxtPending.delete(file.path);
+					return moon;
+				});
+			this.moonTxtPending.set(file.path, job);
+			return job;
+		},
+	};
+
 	private importableFiles(): TFile[] {
 		return this.app.vault.getFiles()
 			.filter((file) => IMPORT_EXTENSIONS.has(file.extension.toLowerCase()))
@@ -200,7 +237,7 @@ export default class PassagewisePlugin extends Plugin {
 	}
 
 	openPicker() {
-		new ImportPickerModal(this.app, this.importableFiles(), this.isPro(), (item) => {
+		new ImportPickerModal(this.app, this.importableFiles(), this.isPro(), this.txtSniffer, (item) => {
 			if (item.kind === 'vault') void this.importVaultFile(item.file);
 			else this.pickDeviceFile();
 		}).open();

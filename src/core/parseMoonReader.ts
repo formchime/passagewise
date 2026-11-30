@@ -205,6 +205,19 @@ export function looksLikeMoonReaderTxt(raw: string): boolean {
 	return headerIndex(text.split('\n')) !== -1;
 }
 
+/** Bytes looked at when labelling a .txt file in the import list. The share header is on the first lines. */
+export const MOON_TXT_HEAD_BYTES = 4096;
+
+/**
+ * Same check as looksLikeMoonReaderTxt, on the first MOON_TXT_HEAD_BYTES of a file only, so the import list can
+ * label a shared TXT without decoding the whole file. Pure: no Node or Electron APIs.
+ */
+export function looksLikeMoonReaderTxtHead(data: ArrayBuffer | Uint8Array): boolean {
+	const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+	const head = bytes.subarray(0, Math.min(bytes.byteLength, MOON_TXT_HEAD_BYTES));
+	return looksLikeMoonReaderTxt(new TextDecoder('utf-8').decode(head));
+}
+
 function splitTitleAuthor(head: string): { title: string; authors: string } {
 	const value = head.trim();
 	const at = value.lastIndexOf(' - ');

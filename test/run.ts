@@ -12,7 +12,8 @@ import { VaultLike } from '../src/core/model';
 import { bookKey } from '../src/core/text';
 import { emptyResultMessage, importSummary } from '../src/core/summary';
 import { parseLuaValue } from '../src/core/parseLua';
-import { moonColourHex, moonColourName, moonTime, parseMoonReaderMrexpt, parseMoonReaderTxt } from '../src/core/parseMoonReader';
+import { looksLikeMoonReaderTxtHead, MOON_TXT_HEAD_BYTES, moonColourHex, moonColourName, moonTime, parseMoonReaderMrexpt, parseMoonReaderTxt } from '../src/core/parseMoonReader';
+import { describeImportFile, shouldSniffTxt, SNIFF_MAX_BYTES } from '../src/core/fileLabel';
 import { renderItem } from '../src/core/notes';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
@@ -794,6 +795,47 @@ jobs.push(test('Moon+ does not change other formats: Kindle/KOReader meta has no
 	if (lua) assert(!renderItem(lua).includes(lua.color + ' ^pw-'), 'KOReader colour stays hidden as in 0.1.0');
 	eq(detectFormat(fixture('clippings-en.txt'), 'My Clippings.txt'), 'kindle-clippings');
 	eq(detectFormat(fixture('koreader-single.json'), 'export.json'), 'koreader-json');
+}));
+
+// ---- Import list label for Moon+ shared TXT (added 2026-11-30) ----
+
+jobs.push(test('Import list: Moon+ shared TXT is recognised from the start of the file only', () => {
+	assert(looksLikeMoonReaderTxtHead(fixtureBytes('moonreader-alice-share.txt')), 'Alice share');
+	assert(looksLikeMoonReaderTxtHead(fixtureBytes('moonreader-pride-share.txt')), 'Pride share (no notes)');
+	assert(looksLikeMoonReaderTxtHead(fixtureBytes('moonreader-alice-share.txt').buffer as ArrayBuffer), 'accepts an ArrayBuffer');
+	const enc = new TextEncoder();
+	const share = fixture('moonreader-alice-share.txt');
+	assert(looksLikeMoonReaderTxtHead(enc.encode('\uFEFF' + share.replace(/\n/g, '\r\n'))), 'BOM and CRLF');
+	// A long share: everything after the head is ignored, so the label does not depend on the file size.
+	assert(looksLikeMoonReaderTxtHead(enc.encode(share + '\n' + '▪ more text\n'.repeat(5000))), 'long share');
+	for (const name of ['clippings-en.txt', 'clippings-zh-tw.txt', 'clippings-ja.txt', 'moonreader-alice.mrexpt']) {
+		assert(!looksLikeMoonReaderTxtHead(fixtureBytes(name)), `${name} is not a Moon+ share`);
+	}
+	assert(!looksLikeMoonReaderTxtHead(enc.encode('Shopping list\n▪ milk\n▪ eggs\n')), 'bullets alone are not enough');
+	assert(!looksLikeMoonReaderTxtHead(new Uint8Array(0)), 'empty');
+	// Header further in than the head: not labelled (the import itself still reads the whole file).
+	assert(!looksLikeMoonReaderTxtHead(enc.encode('x\n'.repeat(MOON_TXT_HEAD_BYTES) + share)), 'header beyond the head');
+	eq(detectFormat('x\n'.repeat(MOON_TXT_HEAD_BYTES) + share, 'late.txt'), 'moonreader-txt', 'import detection is unchanged');
+	// A cut inside a multi-byte character at the head boundary must not throw.
+	const cjk = enc.encode('論語 - 孔子 (Highlight: 1; Note: 0)\n───────────────\n◆ 學而\n▪ ' + '學'.repeat(3000));
+	assert(cjk.byteLength > MOON_TXT_HEAD_BYTES && looksLikeMoonReaderTxtHead(cjk), 'CJK share cut mid-character');
+}));
+
+jobs.push(test('Import list: labels and which files are checked', () => {
+	eq(describeImportFile('Alice share.txt', 'txt', false, true), 'Moon+ Reader (Pro)', 'free user sees the Pro tag');
+	eq(describeImportFile('Alice share.txt', 'txt', true, true), 'Moon+ Reader');
+	eq(describeImportFile('Alice.mrexpt', 'mrexpt', false), 'Moon+ Reader (Pro)', 'same label as .mrexpt');
+	eq(describeImportFile('Alice.mrexpt', 'mrexpt', true), 'Moon+ Reader');
+	eq(describeImportFile('notes.txt', 'txt', false, false), '', 'unknown .txt stays unlabelled');
+	eq(describeImportFile('My Clippings.txt', 'txt', false, true), 'Kindle clippings', 'a clippings name wins');
+	eq(describeImportFile('book.html', 'html', false, true), 'Kindle notebook (HTML)', 'moonTxt only applies to .txt');
+	eq(describeImportFile('KoboReader.sqlite', 'sqlite', false), 'Kobo database (Pro)');
+	assert(shouldSniffTxt('share.txt', 'txt', 900), 'small .txt');
+	assert(shouldSniffTxt('SHARE.TXT', 'TXT', 900), 'upper-case extension');
+	assert(!shouldSniffTxt('My Clippings.txt', 'txt', 900), 'clippings are labelled by name');
+	assert(!shouldSniffTxt('share.txt', 'txt', 0), 'empty file');
+	assert(!shouldSniffTxt('share.txt', 'txt', SNIFF_MAX_BYTES + 1), 'large file is not read for a label');
+	assert(!shouldSniffTxt('a.mrexpt', 'mrexpt', 900) && !shouldSniffTxt('a.json', 'json', 900), 'only .txt');
 }));
 
 void (async () => {
