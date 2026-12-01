@@ -2,14 +2,14 @@
 
 An Obsidian plugin that imports ebook highlights into one note per book. Re-importing adds only new highlights and never rewrites text that is already in the note, including anything you wrote yourself.
 
-Compatible with Kindle, Kobo, and KOReader export files. Passagewise is not created or endorsed by Amazon, Rakuten Kobo, or the KOReader project.
+Compatible with Kindle, Kobo, KOReader, and Moon+ Reader export files. Passagewise is not created or endorsed by Amazon, Rakuten Kobo, the KOReader project, or Moon+ Reader.
 
-Passagewise Pro (Kobo and KOReader imports) is a one-time purchase of US$12 through Polar. Kindle imports are free. Not sold in Japan. [Terms](https://formchime.com/passagewise/terms) · [Privacy](https://formchime.com/passagewise/privacy)
+Passagewise Pro (Kobo, KOReader, and Moon+ Reader imports) is a one-time purchase of US$12 through Polar. Kindle imports are free. Not sold in Japan. [Terms](https://formchime.com/passagewise/terms) · [Privacy](https://formchime.com/passagewise/privacy)
 
 ## Formats
 
 - Free: Kindle `My Clippings.txt` (English, German, French, Spanish, Simplified and Traditional Chinese, Japanese, plus keyword support for Italian and Portuguese) and Kindle notebook HTML.
-- Pro: KOReader `metadata.*.lua` sidecars and KOReader JSON exports, and a Kobo `KoboReader.sqlite` database.
+- Pro: KOReader `metadata.*.lua` sidecars and KOReader JSON exports, a Kobo `KoboReader.sqlite` database, and Moon+ Reader `.mrexpt` and shared `.txt`.
 
 ## How to use
 
@@ -17,7 +17,7 @@ Passagewise Pro (Kobo and KOReader imports) is a one-time purchase of US$12 thro
 2. Pick **Choose a file on this device…** (for example `My Clippings.txt` on a connected Kindle, or a file from the Files app on a phone), or pick an export file that is already in your vault.
 3. Passagewise creates one note per book in the `Highlights` folder and opens the first note it changed. If that note already existed, it opens at the first new highlight.
 
-Files already in the vault also have **Import highlights** in their right-click menu. Note that Obsidian's file list hides `.txt`, `.html`, `.json`, `.lua` and `.sqlite` files unless "Detect all file extensions" is on; the import picker always lists them.
+Files already in the vault also have **Import highlights** in their right-click menu. Note that Obsidian's file list hides `.txt`, `.html`, `.json`, `.lua`, `.sqlite` and `.mrexpt` files unless "Detect all file extensions" is on; the import picker always lists them.
 
 ## What a book note looks like
 
@@ -57,7 +57,7 @@ Re-import rules:
 
 ## Known limits
 
-- No test against a physical Kindle, Kobo, or KOReader device; fixtures are synthetic (see `test/fixtures/SOURCES.md`).
+- No test against a physical Kindle, Kobo, KOReader, or Moon+ Reader device; fixtures are synthetic (see `test/fixtures/SOURCES.md`).
 - A copied Kobo database that still has unsynced changes only in a `.sqlite-wal` file may be incomplete until the device is ejected cleanly.
 - Mobile was checked only with Obsidian's desktop mobile emulation, not on a real phone.
 

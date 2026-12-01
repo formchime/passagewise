@@ -1,6 +1,6 @@
 {
   "name": "passagewise",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Import ebook highlights into Obsidian notes without duplicates. Compatible with Kindle, Kobo, and KOReader export files.",
   "scripts": {
     "build": "tsc --noEmit -p . && node esbuild.config.mjs production",
