@@ -6,6 +6,8 @@ Compatible with Kindle, Kobo, KOReader, and Moon+ Reader export files. Passagewi
 
 Passagewise Pro (Kobo, KOReader, and Moon+ Reader imports) is a one-time purchase of US$12 through Polar. Kindle imports are free. Not sold in Japan. [Terms](https://formchime.com/passagewise/terms) · [Privacy](https://formchime.com/passagewise/privacy)
 
+**[Product page](https://formchime.com/passagewise/)** · **[Buy Passagewise Pro – US$12 once](https://formchime.com/passagewise/#pro)** · Install free: Settings → Community plugins → Browse → "Passagewise"
+
 ## Formats
 
 - Free: Kindle `My Clippings.txt` (English, German, French, Spanish, Simplified and Traditional Chinese, Japanese, plus keyword support for Italian and Portuguese) and Kindle notebook HTML.
