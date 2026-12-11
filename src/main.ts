@@ -291,7 +291,7 @@ export default class PassagewisePlugin extends Plugin {
 			return;
 		}
 		if (isProFormat(format) && !this.isPro()) {
-			const how = CHECKOUT_READY ? 'Add a license key in Settings → Passagewise.' : 'Pro is not on sale yet.';
+			const how = CHECKOUT_READY ? 'To buy Pro (US$12 once) or enter your license key, open Settings → Passagewise.' : 'Pro is not on sale yet.';
 			new Notice(`${formatLabel(format)} imports are part of Passagewise Pro. Kindle imports are free. ${how}`, 10000);
 			return;
 		}
