@@ -7,7 +7,7 @@ import { detectBinaryFormat, detectFormat, isProFormat, parseImport, parseBinary
 import { parseKoboSqlite } from '../src/core/parseKobo';
 import { isSqliteHeader, readSqlite } from '../src/core/sqlite';
 import { dedupeHighlights } from '../src/core/dedupe';
-import { applyRegion, knownIdsInNote, notePath, syncHighlights } from '../src/core/notes';
+import { applyRegion, blockId, knownIdsInNote, notePath, previewFileName, previewFrontmatter, previewHighlight, renderHighlight, syncHighlights } from '../src/core/notes';
 import { VaultLike } from '../src/core/model';
 import { bookKey } from '../src/core/text';
 import { emptyResultMessage, importSummary } from '../src/core/summary';
@@ -15,6 +15,7 @@ import { parseLuaValue } from '../src/core/parseLua';
 import { looksLikeMoonReaderTxtHead, MOON_TXT_HEAD_BYTES, moonColourHex, moonColourName, moonTime, parseMoonReaderMrexpt, parseMoonReaderTxt } from '../src/core/parseMoonReader';
 import { describeImportFile, shouldSniffTxt, SNIFF_MAX_BYTES } from '../src/core/fileLabel';
 import { renderItem } from '../src/core/notes';
+import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from '../src/core/templates';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
 import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, findProScrollTarget, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from '../src/proEntry';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
@@ -928,6 +929,261 @@ jobs.push(test('Scroll prefers a visible consent block, otherwise the Pro sectio
 	const empty = new FakeEl();
 	assert(!scrollProSectionIntoView(empty));
 	eq(findProScrollTarget(empty), null);
+}));
+
+const PRIDE_NOTE = `---
+title: "Pride and Prejudice"
+authors: "Jane Austen"
+---
+
+## Highlights
+
+> It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters.
+
+The famous opening: social pressure, not romance.
+
+p. 3 · loc. 41–45 · 2016-03-26 ^pw-b402e2a9d5e45050
+`;
+
+const ALICE_NOTE = `---
+title: "Alice's Adventures in Wonderland"
+authors: "Lewis Carroll"
+---
+
+## Highlights
+
+> Who in the world am I? Ah, that's the great puzzle!
+
+loc. 784–785 · 2016-03-26 ^pw-069b7c15d22c9f5e
+`;
+
+function clipping(title: string, author: string, text: string, page: number) {
+	return parseKindleClippings(`${title} (${author})\n- Your Highlight on page ${page} | location ${page * 10}-${page * 10 + 2} | Added on Sunday, 27 March 2016 09:00:00\n\n${text}\n==========\n`).highlights;
+}
+
+jobs.push(test('Default templates match today\'s note bytes, including an explicit reset to the default strings', async () => {
+	const items = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights.filter((h) => h.kind !== 'bookmark')).highlights;
+	const plain = new MemoryVault();
+	const named = new MemoryVault();
+	const base = { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} };
+	await syncHighlights(items, plain, base);
+	await syncHighlights(items, named, {
+		...base,
+		fileNameTemplate: DEFAULT_FILE_NAME_TEMPLATE,
+		frontmatterTemplate: DEFAULT_FRONTMATTER_TEMPLATE,
+		highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
+	});
+	eq(plain.files.get('Highlights/Pride and Prejudice.md'), PRIDE_NOTE);
+	eq(plain.files.get("Highlights/Alice's Adventures in Wonderland.md"), ALICE_NOTE);
+	eq(named.files.get('Highlights/Pride and Prejudice.md'), PRIDE_NOTE);
+	eq(named.files.get("Highlights/Alice's Adventures in Wonderland.md"), ALICE_NOTE);
+	const pride = items.find((h) => h.title === 'Pride and Prejudice')!;
+	eq(renderHighlight(undefined, pride), renderItem(pride));
+	eq(renderHighlight('', pride), renderItem(pride));
+	eq(renderHighlight(DEFAULT_HIGHLIGHT_TEMPLATE + '\n', pride), renderItem(pride));
+	const noAuthor = applyRegion(null, 'Frankenstein', '', [pride]).content;
+	const noAuthorDefault = applyRegion(null, 'Frankenstein', '', [pride], {
+		frontmatterTemplate: DEFAULT_FRONTMATTER_TEMPLATE,
+		highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
+	}).content;
+	eq(noAuthorDefault, noAuthor);
+	assert(!noAuthor.includes('authors:'), noAuthor);
+}));
+
+jobs.push(test('Preview of the default templates is the shipped layout', () => {
+	eq(previewFileName('Highlights', DEFAULT_FILE_NAME_TEMPLATE), 'Highlights/Pride and Prejudice.md');
+	eq(previewFileName('', '{{author}}'), 'Jane Austen.md');
+	eq(previewFrontmatter(DEFAULT_FRONTMATTER_TEMPLATE), '---\ntitle: "Pride and Prejudice"\nauthors: "Jane Austen"\n---');
+	eq(previewHighlight(DEFAULT_HIGHLIGHT_TEMPLATE), [
+		'> It is a truth universally acknowledged, …',
+		'',
+		'The famous opening: social pressure, not romance.',
+		'',
+		'p. 3 · loc. 41–45 · 2016-03-26 ^pw-b402e2a9d5e45050',
+	].join('\n'));
+	eq(previewHighlight(''), previewHighlight(DEFAULT_HIGHLIGHT_TEMPLATE));
+}));
+
+jobs.push(test('A highlight template that omits the block id still ends with it, once', () => {
+	const item = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights).highlights.find((h) => /However little known/.test(h.text))!;
+	const id = blockId(item.id);
+	const plain = renderHighlight('{{highlight}}', item);
+	assert(plain.endsWith(id), plain);
+	eq(plain.split(id).length, 2, 'block id should appear once');
+	const placed = renderHighlight('{{blockId}}\n\n{{highlight}}', item);
+	assert(placed.endsWith(id), placed);
+	eq(placed.split(id).length, 2, placed);
+	assert(!placed.startsWith(id), 'id is moved to the end rather than repeated');
+	const noted = renderHighlight('{{highlight}}\n\n{{note}}', item);
+	assert(noted.includes('social pressure') && noted.endsWith(id), noted);
+	const heading = { ...item, note: '# not a heading\n```\nnot a fence' };
+	const safe = renderHighlight('{{note}}', heading);
+	assert(safe.includes('\\# not a heading') && safe.includes('\\```'), safe);
+	const quoted = renderHighlight('> {{highlight}}', { ...item, text: '# looks like a heading' });
+	assert(quoted.startsWith('> # looks like a heading'), quoted);
+	const bare = renderHighlight('{{highlight}}', { ...item, text: '# looks like a heading' });
+	assert(bare.startsWith('\\# looks like a heading'), bare);
+}));
+
+jobs.push(test('Custom highlight variables, and Kindle colour stays off the default meta line', () => {
+	const item = parseKindleHtml(fixture('notebook.html')).highlights[0];
+	eq(item.color, 'yellow');
+	assert(!renderItem(item).includes('yellow'), 'default meta still hides Kindle colour');
+	eq(renderHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, item), renderItem(item));
+	const custom = renderHighlight('{{highlight}}\n\n{{color}}\n\n{{page}}', item);
+	assert(custom.includes('yellow'), custom);
+	assert(custom.endsWith(blockId(item.id)), custom);
+	const alice = parseKindleClippings(fixture('clippings-en.txt')).highlights.find((h) => h.title.startsWith('Alice'))!;
+	eq(renderHighlight('p. {{page}} · loc. {{location}} · {{date}}', alice), `loc. ${alice.location.start}–${alice.location.end} · ${alice.addedAt!.slice(0, 10)} ${blockId(alice.id)}`);
+	const moon = parseMoonReaderMrexpt(fixture('moonreader-alice.mrexpt')).highlights.find((h) => h.color === 'orange')!;
+	eq(renderHighlight('', moon), renderItem(moon));
+	assert(renderItem(moon).includes('orange'), 'Moon+ colour stays on the default meta line');
+}));
+
+jobs.push(test('Custom templates: re-import adds nothing, and a later highlight does not rewrite the earlier one', async () => {
+	const first = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights.filter((h) => h.kind !== 'bookmark')).highlights;
+	const vault = new MemoryVault();
+	const opts = {
+		folder: 'Highlights',
+		fileNameTemplate: '{{title}} - {{author}}',
+		frontmatterTemplate: '---\ntitle: "{{title}}"\nauthor: "{{author}}"\n---',
+		highlightTemplate: '{{highlight}}',
+		skipBookmarks: true,
+		index: {},
+	};
+	const created = await syncHighlights(first, vault, opts);
+	const path = 'Highlights/Pride and Prejudice - Jane Austen.md';
+	const note = vault.files.get(path)!;
+	assert(note.startsWith('---\ntitle: "Pride and Prejudice"\nauthor: "Jane Austen"\n---'), note);
+	assert(note.includes('## Highlights'), note);
+	const pride = first.find((h) => h.title === 'Pride and Prejudice')!;
+	assert(note.trimEnd().endsWith(blockId(pride.id)), note);
+	const again = await syncHighlights(first, vault, { ...opts, index: created.index });
+	eq(again.newHighlights, 0);
+	eq(again.unchangedNotes, 2);
+	eq(vault.files.get(path), note, 're-import must not rewrite the note');
+	const extra = extraPride('She is tolerable; but not handsome enough to tempt me.', 150);
+	const third = await syncHighlights([...first, ...extra], vault, { ...opts, index: again.index, highlightTemplate: 'NEW {{highlight}}' });
+	eq(third.newHighlights, 1);
+	const after = vault.files.get(path)!;
+	assert(after.includes(note.trimEnd()), 'the first import is still in the note, byte for byte up to the new highlight');
+	assert(after.includes('NEW She is tolerable'), after);
+	assert(!after.includes('NEW It is a truth'), 'the old highlight was rewritten with the new template');
+}));
+
+jobs.push(test('Two books never share a file: same author, and same title', async () => {
+	const pride = clipping('Pride and Prejudice', 'Jane Austen', 'It is a truth universally acknowledged, that a single man in possession of a good fortune.', 3);
+	const emma = clipping('Emma', 'Jane Austen', 'Emma Woodhouse, handsome, clever, and rich, with a comfortable home and a happy disposition.', 1);
+	const vault = new MemoryVault();
+	const opts = { folder: 'Highlights', fileNameTemplate: '{{author}}', skipBookmarks: true, index: {} };
+	const first = await syncHighlights([...pride, ...emma], vault, opts);
+	eq(first.collidedNotes, 1);
+	eq(first.createdNotes, 2);
+	const paths = [...vault.files.keys()].sort();
+	eq(paths.length, 2);
+	const pridePath = paths.find((p) => vault.files.get(p)!.includes('truth universally'))!;
+	const emmaPath = paths.find((p) => vault.files.get(p)!.includes('Emma Woodhouse'))!;
+	assert(pridePath !== emmaPath, paths.join(' | '));
+	assert(!vault.files.get(pridePath)!.includes('Emma Woodhouse'));
+	assert(!vault.files.get(emmaPath)!.includes('truth universally'));
+	assert(/ \^pw-[a-f0-9]{16}\s*$/m.test(vault.files.get(pridePath)!));
+	assert(/ \^pw-[a-f0-9]{16}\s*$/m.test(vault.files.get(emmaPath)!));
+	const prideBefore = vault.files.get(pridePath)!;
+	const emmaBefore = vault.files.get(emmaPath)!;
+	const again = await syncHighlights([...pride, ...emma], vault, { ...opts, index: first.index });
+	eq(again.newHighlights, 0);
+	eq(again.collidedNotes, 0, 'the suffixed name is remembered');
+	eq(vault.files.get(pridePath), prideBefore);
+	eq(vault.files.get(emmaPath), emmaBefore);
+	const lostIndex = await syncHighlights([...pride, ...emma], vault, opts);
+	eq(lostIndex.newHighlights, 0, 'a missing index must not import either book again');
+	eq(vault.files.get(pridePath), prideBefore);
+	eq(vault.files.get(emmaPath), emmaBefore);
+
+	const mary = clipping('Frankenstein', 'Mary Shelley', 'It was on a dreary night of November that I beheld the accomplishment of my toils.', 4);
+	const percy = clipping('Frankenstein', 'Percy Shelley', 'A different book that must stay in its own note and must not replace the first.', 8);
+	const sameTitle = new MemoryVault();
+	const titleOpts = { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} };
+	const imported = await syncHighlights([...mary, ...percy], sameTitle, titleOpts);
+	eq(imported.collidedNotes, 1);
+	eq(imported.createdNotes, 2);
+	const maryPath = [...sameTitle.files.keys()].find((p) => sameTitle.files.get(p)!.includes('dreary night'))!;
+	const percyPath = [...sameTitle.files.keys()].find((p) => sameTitle.files.get(p)!.includes('different book'))!;
+	assert(maryPath !== percyPath);
+	eq(maryPath, 'Highlights/Frankenstein.md');
+	assert(!sameTitle.files.get(maryPath)!.includes('different book'));
+	assert(!sameTitle.files.get(percyPath)!.includes('dreary night'));
+	const maryBefore = sameTitle.files.get(maryPath)!;
+	const more = clipping('Frankenstein', 'Percy Shelley', 'Another sentence from the second book, added on a later import only.', 9);
+	const next = await syncHighlights([...mary, ...percy, ...more], sameTitle, { ...titleOpts, index: imported.index });
+	eq(next.newHighlights, 1);
+	eq(sameTitle.files.get(maryPath), maryBefore, 'the first book note is untouched');
+	assert(sameTitle.files.get(percyPath)!.includes('Another sentence'));
+	assert(!sameTitle.files.get(maryPath)!.includes('Another sentence'));
+}));
+
+jobs.push(test('Long titles that sanitise to one file name still do not overwrite each other', async () => {
+	const stem = 'A'.repeat(90);
+	const alpha = clipping(`${stem} Alpha`, 'Sam', 'Alpha book quote that is long enough to stay unique in its own note.', 1);
+	const beta = clipping(`${stem} Beta`, 'Sam', 'Beta book quote that is long enough to stay unique in its own note.', 2);
+	const vault = new MemoryVault();
+	const report = await syncHighlights([...alpha, ...beta], vault, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} });
+	eq(report.createdNotes, 2);
+	eq(report.collidedNotes, 1);
+	const files = [...vault.files.values()];
+	eq(files.length, 2);
+	assert(files.some((note) => note.includes('Alpha book quote') && !note.includes('Beta book quote')));
+	assert(files.some((note) => note.includes('Beta book quote') && !note.includes('Alpha book quote')));
+	const again = await syncHighlights([...alpha, ...beta], vault, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: report.index });
+	eq(again.newHighlights, 0);
+	eq(again.unchangedNotes, 2);
+}));
+
+jobs.push(test('Template warnings, Pro gate, and the renamed-note sentence', () => {
+	eq(validateFileNameTemplate('{{title}}').length, 0);
+	eq(validateFileNameTemplate('  {{title}}  ').length, 0);
+	assert(validateFileNameTemplate('{{author}}').some((w) => w.includes('same file name')), validateFileNameTemplate('{{author}}').join(' '));
+	assert(validateFileNameTemplate('Notes: {{title}}').some((w) => w.includes('cannot be used')), validateFileNameTemplate('Notes: {{title}}').join(' '));
+	assert(validateFileNameTemplate('{{highlight}}').some((w) => w.includes('not available')));
+	eq(validateHighlightTemplate(DEFAULT_HIGHLIGHT_TEMPLATE).length, 0);
+	assert(validateHighlightTemplate('{{color}}').some((w) => w.includes('no {{highlight}}')));
+	assert(validateHighlightTemplate('{{nope}}').some((w) => w.includes('Unknown variable')));
+	eq(validateFrontmatterTemplate(DEFAULT_FRONTMATTER_TEMPLATE).length, 0);
+	assert(validateFrontmatterTemplate('title: {{title}}\n{{note}}').some((w) => w.includes('highlight template')));
+	const custom = {
+		fileNameTemplate: '{{author}}',
+		frontmatterTemplate: 'title: {{title}}',
+		highlightTemplate: '{{highlight}}',
+	};
+	const free = resolveImportTemplates(false, custom);
+	eq(free.fileNameTemplate, DEFAULT_FILE_NAME_TEMPLATE);
+	eq(free.frontmatterTemplate, DEFAULT_FRONTMATTER_TEMPLATE);
+	eq(free.highlightTemplate, DEFAULT_HIGHLIGHT_TEMPLATE);
+	const pro = resolveImportTemplates(true, custom);
+	eq(pro.fileNameTemplate, '{{author}}');
+	eq(pro.highlightTemplate, '{{highlight}}');
+	const blank = resolveImportTemplates(true, { fileNameTemplate: '  ', frontmatterTemplate: '\n', highlightTemplate: '' });
+	eq(blank.fileNameTemplate, DEFAULT_FILE_NAME_TEMPLATE);
+	eq(blank.highlightTemplate, DEFAULT_HIGHLIGHT_TEMPLATE);
+	eq(importSummary({ name: 'My Clippings.txt', added: 2, books: 2, created: 2, updated: 0, already: 0, duplicates: 0, bookmarks: 0, unreadable: 0, renamedNotes: 1 }),
+		'Added 2 highlights to 2 books (2 new notes).\nSaved 1 book note under another name so a different book would not be overwritten.');
+}));
+
+jobs.push(test('A frontmatter template that already has a Highlights heading is not given a second one', () => {
+	const item = extraPride('A quote that is long enough to stand alone in this note.', 20)[0];
+	const tpl = '---\ntitle: "{{title}}"\n---\n\n## Highlights';
+	const body = applyRegion(null, 'Pride and Prejudice', 'Jane Austen', [item], { frontmatterTemplate: tpl, highlightTemplate: '{{highlight}}' }).content;
+	eq(body.split('## Highlights').length, 2, body);
+	assert(body.includes(blockId(item.id)), body);
+	assert(body.startsWith('---\ntitle: "Pride and Prejudice"\n---'), body);
+}));
+
+jobs.push(test('{{author}} is a file name variable, and {{authors}} still works', () => {
+	eq(notePath('Highlights', 'Emma', 'Jane Austen', '{{author}}'), 'Highlights/Jane Austen.md');
+	eq(notePath('Highlights', 'Emma', 'Jane Austen', '{{title}} - {{authors}}'), 'Highlights/Emma - Jane Austen.md');
+	eq(notePath('Highlights', 'Foo: Bar * Baz', '', '{{title}}'), 'Highlights/Foo Bar Baz.md');
+	assert(validateFileNameTemplate('{{title}}\nextra').some((w) => w.includes('line break')));
+	eq(notePath('Highlights', 'Emma', 'Jane Austen', '{{title}}\nextra'), 'Highlights/Emma extra.md');
 }));
 
 void (async () => {

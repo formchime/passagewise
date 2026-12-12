@@ -25,6 +25,8 @@ Files already in the vault also have **Import highlights** in their right-click 
 
 ## What a book note looks like
 
+This is the default layout. It is unchanged when the templates in settings are left as they are.
+
 ```
 ---
 title: "Pride and Prejudice"
@@ -50,6 +52,35 @@ Re-import rules:
 - If you delete a highlight from the note and it is still in the export file, the next import adds it again. This is established behaviour (2026-11-21): the plugin does not remember deletions.
 - If a note has no new highlights, it is not written at all.
 - Exact repeats and "adjusted the highlight range" entries in one export are merged, keeping the longer text and any attached note.
+- Two books are never written into the same file. If a file name would match a note that already belongs to another book, the second book is saved under a different name (the other note is left as it was).
+
+## Templates
+
+Settings → Passagewise has three templates: the note file name, the frontmatter, and the format of each highlight. Each one has a live preview and **Reset to default**.
+
+Custom templates apply while Passagewise Pro is active. On the free version the preview still updates, and imports keep the default layout above.
+
+| Variable | Inserts |
+|---|---|
+| `{{title}}` | Book title |
+| `{{author}}` | Author (`{{authors}}` is the same) |
+| `{{highlight}}` | Highlight text (`{{text}}` and `{{quote}}` are the same) |
+| `{{note}}` | Note attached in the reading app |
+| `{{page}}` | Page number, when the export has one |
+| `{{location}}` | Location range, such as `41–45`, when the export has one |
+| `{{date}}` | Day the highlight was made, such as `2016-03-26` |
+| `{{color}}` | Highlight colour, when the export has one |
+| `{{chapter}}` | Chapter title, when the export has one |
+| `{{meta}}` | The default metadata line (`p. 3 · loc. 41–45 · 2016-03-26`, plus chapter and Moon+ Reader colour when those are shown today) |
+| `{{blockId}}` | The `^pw-…` id for that highlight |
+
+`> {{highlight}}` puts a quote marker on every line of a multi-line highlight. Empty variables are left out, so `p. {{page}}` disappears when there is no page.
+
+Every highlight still ends with its `^pw-` block id, even when the template does not mention `{{blockId}}`. Re-import uses that id, so a custom format does not create duplicates.
+
+The default file name is `{{title}}`. A template without `{{title}}` (for example only `{{author}}`) can be the same for two books. Settings warns about that, and about characters a file name cannot contain (`\ / : * ? " < > |`). Those characters are removed. The warning does not stop the import: the second book gets a suffix instead of being written into the first book's note.
+
+Templates are saved in this plugin's settings on the device. They are not sent anywhere.
 
 ## Network use
 
