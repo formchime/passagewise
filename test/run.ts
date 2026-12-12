@@ -16,6 +16,7 @@ import { looksLikeMoonReaderTxtHead, MOON_TXT_HEAD_BYTES, moonColourHex, moonCol
 import { describeImportFile, shouldSniffTxt, SNIFF_MAX_BYTES } from '../src/core/fileLabel';
 import { renderItem } from '../src/core/notes';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
+import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, findProScrollTarget, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from '../src/proEntry';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
 import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
 
@@ -836,6 +837,97 @@ jobs.push(test('Import list: labels and which files are checked', () => {
 	assert(!shouldSniffTxt('share.txt', 'txt', 0), 'empty file');
 	assert(!shouldSniffTxt('share.txt', 'txt', SNIFF_MAX_BYTES + 1), 'large file is not read for a label');
 	assert(!shouldSniffTxt('a.mrexpt', 'mrexpt', 900) && !shouldSniffTxt('a.json', 'json', 900), 'only .txt');
+}));
+
+class FakeEl {
+	classes = new Set<string>();
+	hidden = false;
+	style: { display?: string } = {};
+	parentElement: FakeEl | null = null;
+	children: FakeEl[] = [];
+	didScroll = false;
+	scrollOpts: { block?: string; inline?: string } | undefined;
+	constructor(cls = '') { for (const c of cls.split(/\s+/).filter(Boolean)) this.classes.add(c); }
+	add(cls: string): FakeEl {
+		const n = new FakeEl(cls);
+		n.parentElement = this;
+		this.children.push(n);
+		return n;
+	}
+	querySelector(sel: string): FakeEl | null {
+		const want = sel.startsWith('.') ? sel.slice(1) : sel;
+		const walk = (n: FakeEl): FakeEl | null => {
+			if (n.classes.has(want)) return n;
+			for (const c of n.children) { const hit = walk(c); if (hit) return hit; }
+			return null;
+		};
+		for (const c of this.children) { const hit = walk(c); if (hit) return hit; }
+		return null;
+	}
+	scrollIntoView(opts?: { block?: string; inline?: string }) { this.didScroll = true; this.scrollOpts = opts; }
+}
+
+jobs.push(test('Upgrade command is visible only when Pro is off and checkout is ready', () => {
+	eq(UPGRADE_COMMAND_NAME, 'Upgrade to Pro or enter license key');
+	eq(OPEN_PRO_SETTINGS_LABEL, 'Open Pro settings');
+	assert(!UPGRADE_COMMAND_ID.includes('passagewise'), 'command id must not contain the plugin id');
+	assert(!UPGRADE_COMMAND_ID.toLowerCase().includes('obsidian'), 'command id must not contain obsidian');
+	assert(upgradeCommandVisible(false, true));
+	assert(!upgradeCommandVisible(true, true), 'hidden once Pro is on');
+	assert(!upgradeCommandVisible(false, false), 'hidden when this build has no checkout');
+	assert(!upgradeCommandVisible(true, false));
+}));
+
+jobs.push(test('Opening Pro settings opens the plugin tab and scrolls, and does nothing else', () => {
+	const calls: string[] = [];
+	const setting = {
+		open() { calls.push('open'); },
+		openTabById(id: string) { calls.push(`tab:${id}`); },
+	};
+	let scrolled = 0;
+	assert(openPluginProSettings(setting, 'passagewise', () => { scrolled += 1; calls.push('scroll'); }));
+	eq(calls.join(','), 'open,tab:passagewise,scroll');
+	eq(scrolled, 1);
+	let extra = 0;
+	assert(!openPluginProSettings(undefined, 'passagewise', () => { extra += 1; }));
+	eq(extra, 0, 'missing settings UI does not scroll or fetch');
+}));
+
+jobs.push(test('Pro import notice: same feature once per session; settings link only when checkout is ready', () => {
+	const seen = new Set<string>();
+	eq(planProNotice(seen, PRO_IMPORT_FEATURE, true), 'text-and-settings');
+	eq(planProNotice(seen, PRO_IMPORT_FEATURE, true), 'skip', 'KOReader then Kobo share one notice');
+	eq(planProNotice(seen, 'other-feature', true), 'text-and-settings', 'a different feature can still show');
+	const unsold = new Set<string>();
+	eq(planProNotice(unsold, PRO_IMPORT_FEATURE, false), 'text');
+	eq(planProNotice(unsold, PRO_IMPORT_FEATURE, false), 'skip');
+	eq(proImportNoticeText('KOReader', true), 'KOReader imports are part of Passagewise Pro. Kindle imports are free. To buy Pro (US$12 once) or enter your license key, open Settings → Passagewise.');
+	eq(proImportNoticeText('Kobo', false), 'Kobo imports are part of Passagewise Pro. Kindle imports are free. Pro is not on sale yet.');
+	assert(!proImportNoticeText('KOReader', true).includes(OPEN_PRO_SETTINGS_LABEL), 'the sentence stays as it was; the control is separate');
+}));
+
+jobs.push(test('Scroll prefers a visible consent block, otherwise the Pro section', () => {
+	const root = new FakeEl();
+	const heading = root.add(PRO_SECTION_CLASS);
+	const buy = root.add('setting-item');
+	const consent = buy.add('pw-consent-block');
+	eq(findProScrollTarget(root), consent);
+	assert(scrollProSectionIntoView(root));
+	assert(consent.didScroll);
+	eq(consent.scrollOpts?.block, 'center');
+	eq(consent.scrollOpts?.inline, 'nearest');
+	assert(!heading.didScroll);
+	assert(proConsentIsShown(root));
+
+	buy.hidden = true;
+	assert(!proConsentIsShown(root));
+	eq(findProScrollTarget(root), heading);
+	assert(scrollProSectionIntoView(root));
+	assert(heading.didScroll);
+
+	const empty = new FakeEl();
+	assert(!scrollProSectionIntoView(empty));
+	eq(findProScrollTarget(empty), null);
 }));
 
 void (async () => {

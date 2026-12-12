@@ -16,6 +16,7 @@ import { ConsentState, openCheckoutIfConsented } from './license/consent';
 import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
 
 interface Settings {
 	folder: string;
@@ -155,6 +156,9 @@ export default class PassagewisePlugin extends Plugin {
 	keyStore!: KeyStore;
 	deviceCode = '';
 	deviceLabel = '';
+	settingTab!: PassagewiseSettingTab;
+	/** Pro-import notices already shown this session, one per feature. */
+	private readonly proNoticesSeen = new Set<string>();
 	private busy = false;
 
 	async onload() {
@@ -185,6 +189,16 @@ export default class PassagewisePlugin extends Plugin {
 				return true;
 			},
 		});
+		// Hidden once Pro is on, or when this build has no checkout. Does not fetch or open a browser.
+		this.addCommand({
+			id: UPGRADE_COMMAND_ID,
+			name: UPGRADE_COMMAND_NAME,
+			checkCallback: (checking) => {
+				if (!upgradeCommandVisible(this.isPro(), CHECKOUT_READY)) return false;
+				if (!checking) this.openProSettings();
+				return true;
+			},
+		});
 		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
 			if (!(file instanceof TFile) || !IMPORT_EXTENSIONS.has(file.extension.toLowerCase())) return;
 			menu.addItem((item) => item.setTitle('Import highlights').setIcon('highlighter').onClick(() => void this.importVaultFile(file)));
@@ -199,11 +213,35 @@ export default class PassagewisePlugin extends Plugin {
 			}
 			if (changed) void this.saveSettings();
 		}));
-		this.addSettingTab(new PassagewiseSettingTab(this.app, this));
+		this.settingTab = new PassagewiseSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
 		if (this.settings.license.key) this.app.workspace.onLayoutReady(() => { void this.license.onLoad(); });
 	}
 
+	onunload(): void {
+		this.settingTab?.cancelScrollToPro();
+	}
+
 	isPro(): boolean { return this.license.isPro(); }
+
+	/** Opens Settings → Passagewise at the Pro section. Does not fetch or open a browser. */
+	openProSettings(): void {
+		// `app.setting` is Obsidian's internal settings UI and is not on the public App type.
+		const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+		openPluginProSettings(setting, this.manifest.id, () => this.settingTab.scheduleScrollToPro());
+	}
+
+	/** User tried to import a Pro format. One notice per feature per session; the link only opens settings. */
+	private showProImportNotice(format: DetectedFormat): void {
+		const plan = planProNotice(this.proNoticesSeen, PRO_IMPORT_FEATURE, CHECKOUT_READY);
+		if (plan === 'skip') return;
+		const text = proImportNoticeText(formatLabel(format), CHECKOUT_READY);
+		if (plan === 'text') { new Notice(text, 10000); return; }
+		const notice = new Notice(text, 10000);
+		// messageEl is 1.8.7, newer than minAppVersion 1.5.0. noticeEl (0.9.7) is deprecated in the types but is the element every supported app has. The button is appended after the text.
+		const button = (notice as unknown as { noticeEl: HTMLElement }).noticeEl.createEl('button', { cls: 'pw-open-pro', text: OPEN_PRO_SETTINGS_LABEL, attr: { type: 'button' } });
+		button.addEventListener('click', () => { this.openProSettings(); notice.hide(); });
+	}
 
 	/** Moon+ Reader shared TXT check per vault file, kept while the file is unchanged. Only used to label the import list. */
 	private moonTxtCache = new Map<string, { mtime: number; size: number; moon: boolean }>();
@@ -291,8 +329,7 @@ export default class PassagewisePlugin extends Plugin {
 			return;
 		}
 		if (isProFormat(format) && !this.isPro()) {
-			const how = CHECKOUT_READY ? 'To buy Pro (US$12 once) or enter your license key, open Settings → Passagewise.' : 'Pro is not on sale yet.';
-			new Notice(`${formatLabel(format)} imports are part of Passagewise Pro. Kindle imports are free. ${how}`, 10000);
+			this.showProImportNotice(format);
 			return;
 		}
 		if (format === 'kobo-sqlite' && size > 20 * 1024 * 1024 && Platform.isMobile) {
@@ -360,13 +397,57 @@ class PassagewiseSettingTab extends PluginSettingTab {
 	private buyGate: BuyGate | null = null;
 	private consent: ConsentState | null = null;
 	private keyDraft = '';
+	/** Set when Pro settings are opened; cleared once consent is in view, the gate has settled, or the tab hides. */
+	private pendingScrollToPro = false;
+	private scrollTimer: number | null = null;
+	private scrollFrame: number | null = null;
 	constructor(app: App, private plugin: PassagewisePlugin) { super(app, plugin); }
 
-	hide(): void { this.buyGate = null; this.consent = null; }
+	hide(): void {
+		this.cancelScrollToPro();
+		this.buyGate = null;
+		this.consent = null;
+	}
+
+	/** Scroll to Pro / consent after the tab is drawn. Retries are cleared in hide() and onunload(). */
+	scheduleScrollToPro(): void {
+		this.cancelScrollToPro();
+		this.pendingScrollToPro = true;
+		const tick = (n: number) => {
+			if (!this.pendingScrollToPro && n > 0) return;
+			this.scrollToProSection();
+			if (this.pendingScrollToPro && n < 25) {
+				this.scrollTimer = window.setTimeout(() => { this.scrollTimer = null; tick(n + 1); }, 50);
+			}
+		};
+		if (typeof window.requestAnimationFrame === 'function') {
+			this.scrollFrame = window.requestAnimationFrame(() => { this.scrollFrame = null; tick(0); });
+		} else tick(0);
+	}
+
+	cancelScrollToPro(): void {
+		this.pendingScrollToPro = false;
+		if (this.scrollTimer !== null) window.clearTimeout(this.scrollTimer);
+		this.scrollTimer = null;
+		if (this.scrollFrame !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(this.scrollFrame);
+		this.scrollFrame = null;
+	}
+
+	scrollToProSection(): boolean {
+		const ok = scrollProSectionIntoView(this.containerEl);
+		if (proConsentIsShown(this.containerEl)) this.pendingScrollToPro = false;
+		// Keep retrying until the Pro section exists. A settled gate (or no gate) means consent will not appear later.
+		else if (this.containerEl.querySelector(`.${PRO_SECTION_CLASS}`) && (!this.buyGate || this.buyGate.current !== 'unknown')) this.pendingScrollToPro = false;
+		return ok;
+	}
 
 	private refresh(): void {
 		if (requireApiVersion('1.13.0')) this.update();
 		else this.renderLegacy();
+		if (!this.pendingScrollToPro) return;
+		const run = () => { if (this.pendingScrollToPro) this.scrollToProSection(); };
+		if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+		else run();
 	}
 
 	private proRows(): Row[] {
@@ -376,8 +457,9 @@ class PassagewiseSettingTab extends PluginSettingTab {
 		const status = pro ? `Pro is active. Works offline for ${lic.graceDaysLeft()} more day${lic.graceDaysLeft() === 1 ? '' : 's'}.`
 			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Kindle imports are free.';
 		rows.push({ name: 'Status', desc: lic.state.message ? `${status} ${lic.state.message}` : status,
-			// No region request at all while checkout is not ready.
-			build: () => {
+			// No region request at all while checkout is not ready. The class is the scroll target before consent exists.
+			build: (st) => {
+				st.settingEl.addClass(PRO_SECTION_CLASS);
 				if (!CHECKOUT_READY || pro) return;
 				const gate = this.buyGate ?? (this.buyGate = new BuyGate(obsidianHttpGetJson));
 				void gate.ensure(() => this.refresh());
@@ -463,7 +545,10 @@ class PassagewiseSettingTab extends PluginSettingTab {
 		el.empty();
 		el.addClass('passagewise-settings');
 		for (const sec of this.sections()) {
-			if (sec.heading) new Setting(el).setName(sec.heading).setHeading();
+			if (sec.heading) {
+				const heading = new Setting(el).setName(sec.heading).setHeading();
+				if (sec.heading === 'Pro') heading.settingEl.addClass(PRO_SECTION_CLASS);
+			}
 			for (const r of sec.rows) if (!r.visible || r.visible()) PassagewiseSettingTab.fill(new Setting(el), r);
 		}
 	}
