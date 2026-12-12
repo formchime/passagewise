@@ -1,5 +1,13 @@
 import { BookIndex, Highlight, SyncOptions, SyncReport, VaultLike } from './model';
-import { normalizeText, sanitizeFileName } from './text';
+import { fingerprint, normalizeText, sanitizeFileName } from './text';
+import {
+	DEFAULT_FILE_NAME_TEMPLATE,
+	fileNameFromTemplate,
+	isDefaultFrontmatterTemplate,
+	isDefaultHighlightTemplate,
+	renderCustomFrontmatter,
+	renderHighlightTemplate,
+} from './templates';
 
 /**
  * Note layout (one note per book):
@@ -23,6 +31,10 @@ import { normalizeText, sanitizeFileName } from './text';
  * section that holds the last imported highlight. If a previously imported highlight was
  * deleted from the note and is still in the export file, the next import adds it again
  * (established behaviour, 2026-11-21). The plugin does not remember deletions.
+ *
+ * A custom highlight template still ends with `^pw-<id>`. The id is appended when the
+ * template leaves it out. Two books are never written into the same file: if the file
+ * name is already another book's note, the second book gets a suffixed name.
  */
 
 export const BLOCK_PREFIX = 'pw-';
@@ -67,6 +79,59 @@ export function renderItem(item: Highlight): string {
 	if (!parts.length) parts.push('(bookmark)');
 	parts[parts.length - 1] += ` ${blockId(item.id)}`;
 	return parts.join('\n\n');
+}
+
+/** Built-in layout when the template is blank or still the default. Anything else is filled in, then the block id is forced onto the last line. */
+export function renderHighlight(template: string | undefined, item: Highlight): string {
+	if (isDefaultHighlightTemplate(template)) return renderItem(item);
+	return ensureBlockId(renderHighlightTemplate(template || '', highlightVars(item), escapeNoteLine), blockId(item.id));
+}
+
+function highlightVars(item: Highlight): Record<string, string> {
+	return {
+		title: item.title,
+		author: item.authors,
+		authors: item.authors,
+		highlight: item.text,
+		text: item.text,
+		quote: item.text,
+		note: item.note,
+		location: locationRange(item),
+		page: item.page != null ? String(item.page) : '',
+		date: item.addedAt ? item.addedAt.slice(0, 10) : (item.addedAtRaw || ''),
+		color: item.color || '',
+		chapter: item.chapter || '',
+		meta: formatMeta(item),
+		id: blockId(item.id),
+		blockId: blockId(item.id),
+	};
+}
+
+function locationRange(item: Highlight): string {
+	if (item.location.start == null) return '';
+	const end = item.location.end && item.location.end !== item.location.start ? `–${item.location.end}` : '';
+	return `${item.location.start}${end}`;
+}
+
+/** A Markdown fence. The block id must not sit on this line, or the fence never closes. */
+function isFenceLine(line: string): boolean {
+	return /^\s{0,3}(?:`{3,}|~{3,})/.test(line);
+}
+
+function ensureBlockId(body: string, idToken: string): string {
+	let text = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+	if (!text) text = '(bookmark)';
+	const escaped = idToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const ends = new RegExp(`${escaped}\\s*$`);
+	const lines = text.split('\n');
+	const last = lines[lines.length - 1];
+	if (ends.test(last) && !isFenceLine(last.replace(ends, ''))) return lines.join('\n');
+	const stripped = text.replace(new RegExp(`\\s*${escaped}`, 'g'), '').replace(/[ \t]+$/gm, '').trim();
+	const base = stripped || '(bookmark)';
+	const out = base.split('\n');
+	if (isFenceLine(out[out.length - 1])) out.push(idToken);
+	else out[out.length - 1] = `${out[out.length - 1]} ${idToken}`;
+	return out.join('\n');
 }
 
 /** IDs of highlights already in a note (block IDs, plus prototype comment markers and their aliases). */
@@ -143,10 +208,26 @@ function highlightsHeadingEnd(lines: string[]): number {
 	return end;
 }
 
-export function defaultNoteBody(title: string, authors: string, items: string): string {
+function builtinFrontmatter(title: string, authors: string): string {
 	// No empty `authors` property: Obsidian would show an empty row (e.g. sideloaded Kobo books without metadata).
 	const authorLine = authors.trim() ? `authors: ${yamlQuote(authors)}\n` : '';
-	return `---\ntitle: ${yamlQuote(title)}\n${authorLine}---\n\n## Highlights\n\n${items}\n`;
+	return `---\ntitle: ${yamlQuote(title)}\n${authorLine}---`;
+}
+
+export function defaultNoteBody(title: string, authors: string, items: string): string {
+	return `${builtinFrontmatter(title, authors)}\n\n## Highlights\n\n${items}\n`;
+}
+
+export interface NoteTemplates {
+	frontmatterTemplate?: string;
+	highlightTemplate?: string;
+}
+
+function composeNewNote(title: string, authors: string, items: string, frontmatterTemplate: string | undefined): string {
+	if (isDefaultFrontmatterTemplate(frontmatterTemplate)) return defaultNoteBody(title, authors, items);
+	const fm = renderCustomFrontmatter(frontmatterTemplate || '', title, authors).trimEnd();
+	const prefix = /^#{1,6}[ \t]+Highlights[ \t]*$/m.test(fm) ? `${fm}\n\n` : `${fm}\n\n## Highlights\n\n`;
+	return `${prefix}${items}\n`;
 }
 
 function yamlQuote(value: string): string {
@@ -194,11 +275,11 @@ function dedupeById(items: Highlight[]): Highlight[] {
 	return out;
 }
 
-export function applyRegion(existing: string | null, title: string, authors: string, incoming: Highlight[]): Applied {
+export function applyRegion(existing: string | null, title: string, authors: string, incoming: Highlight[], templates?: NoteTemplates): Applied {
 	const { fresh, kept } = newItemsFor(existing, incoming);
-	const rendered = fresh.map(renderItem).join('\n\n');
+	const rendered = fresh.map((item) => renderHighlight(templates?.highlightTemplate, item)).join('\n\n');
 	if (!existing) {
-		return { content: defaultNoteBody(title, authors, rendered), added: fresh.length, kept: 0, created: true, changed: true };
+		return { content: composeNewNote(title, authors, rendered, templates?.frontmatterTemplate), added: fresh.length, kept: 0, created: true, changed: true };
 	}
 	if (!fresh.length) return { content: existing, added: 0, kept, created: false, changed: false };
 
@@ -226,9 +307,7 @@ export function applyRegion(existing: string | null, title: string, authors: str
 }
 
 export function notePath(folder: string, title: string, authors: string, template: string): string {
-	const name = sanitizeFileName(
-		template.replace(/\{\{\s*title\s*\}\}/g, title).replace(/\{\{\s*authors\s*\}\}/g, authors).trim() || title,
-	);
+	const name = sanitizeFileName(fileNameFromTemplate(template, title, authors));
 	const dir = folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 	return dir ? `${dir}/${name}.md` : `${name}.md`;
 }
@@ -256,6 +335,7 @@ export async function syncHighlights(
 	let unchangedNotes = 0;
 	let newHighlights = 0;
 	let alreadyInNotes = 0;
+	let collidedNotes = 0;
 	if (options.folder && vault.createFolder && byBook.size) {
 		try { await vault.createFolder(options.folder); } catch { /* folder may already exist */ }
 	}
@@ -263,10 +343,14 @@ export async function syncHighlights(
 	for (const [key, items] of byBook) {
 		const title = items[0].title;
 		const authors = items[0].authors;
-		const indexed = index[key]?.path;
-		const path = indexed && (await vault.exists(indexed)) ? indexed : notePath(options.folder, title, authors, options.fileNameTemplate);
+		const chosen = await chooseNotePath(vault, index, key, items, options.folder, options.fileNameTemplate);
+		if (chosen.collided) collidedNotes += 1;
+		const path = chosen.path;
 		const existing = (await vault.exists(path)) ? await vault.read(path) : null;
-		const applied = applyRegion(existing, title, authors, items);
+		const applied = applyRegion(existing, title, authors, items, {
+			frontmatterTemplate: options.frontmatterTemplate,
+			highlightTemplate: options.highlightTemplate,
+		});
 		if (applied.changed) {
 			await vault.write(path, applied.content);
 			changedPaths.push(path);
@@ -291,9 +375,182 @@ export async function syncHighlights(
 		alreadyInNotes,
 		skippedBookmarks,
 		skippedDuplicates: 0,
+		collidedNotes,
 		paths,
 		changedPaths,
 		firstNewLine,
 		index,
 	};
+}
+
+const PREVIEW_TITLE = 'Pride and Prejudice';
+const PREVIEW_AUTHORS = 'Jane Austen';
+
+const PREVIEW_ITEM: Highlight = {
+	id: 'b402e2a9d5e45050',
+	aliases: [],
+	bookKey: 'pride and prejudice|jane austen',
+	title: PREVIEW_TITLE,
+	authors: PREVIEW_AUTHORS,
+	kind: 'highlight',
+	text: 'It is a truth universally acknowledged, …',
+	note: 'The famous opening: social pressure, not romance.',
+	location: { start: 41, end: 45 },
+	page: 3,
+	chapter: '',
+	color: '',
+	addedAt: '2016-03-26T14:59:39',
+	addedAtRaw: '',
+	source: 'kindle-clippings',
+};
+
+export function previewHighlight(template: string): string {
+	return renderHighlight(template, PREVIEW_ITEM);
+}
+
+export function previewFrontmatter(template: string): string {
+	if (isDefaultFrontmatterTemplate(template)) return builtinFrontmatter(PREVIEW_TITLE, PREVIEW_AUTHORS);
+	return renderCustomFrontmatter(template, PREVIEW_TITLE, PREVIEW_AUTHORS);
+}
+
+export function previewFileName(folder: string, template: string): string {
+	return notePath(folder, PREVIEW_TITLE, PREVIEW_AUTHORS, template);
+}
+
+async function chooseNotePath(
+	vault: VaultLike,
+	index: BookIndex,
+	key: string,
+	items: Highlight[],
+	folder: string,
+	template: string,
+): Promise<{ path: string; collided: boolean }> {
+	const title = items[0].title;
+	const authors = items[0].authors;
+	const desired = notePath(folder, title, authors, template);
+	const indexed = index[key]?.path;
+	const taken = (path: string) => pathTakenByOtherBook(vault, index, key, path, title, authors, items);
+	// A note this book already has keeps its name, including after the template changes.
+	if (indexed && await vault.exists(indexed) && !(await taken(indexed))) return { path: indexed, collided: false };
+	if (!(await taken(desired))) return { path: desired, collided: false };
+	const seen = new Set<string>([desired]);
+	for (const candidate of collisionCandidates(folder, title, authors, key)) {
+		if (seen.has(candidate)) continue;
+		seen.add(candidate);
+		if (!(await taken(candidate))) return { path: candidate, collided: true };
+	}
+	for (let n = 2; n < 1000; n++) {
+		const candidate = notePath(folder, disambiguatedStem(title, authors, String(n)), '', DEFAULT_FILE_NAME_TEMPLATE);
+		if (seen.has(candidate)) continue;
+		seen.add(candidate);
+		if (!(await taken(candidate))) return { path: candidate, collided: true };
+	}
+	return {
+		path: notePath(folder, disambiguatedStem(title, authors, fingerprint(key)), '', DEFAULT_FILE_NAME_TEMPLATE),
+		collided: true,
+	};
+}
+
+function collisionCandidates(folder: string, title: string, authors: string, key: string): string[] {
+	const hash = fingerprint(key).slice(0, 8);
+	const stems = [
+		disambiguatedStem(title, authors),
+		disambiguatedStem(title, authors, hash),
+		disambiguatedStem(title, '', hash),
+	];
+	return stems.map((stem) => notePath(folder, stem, '', DEFAULT_FILE_NAME_TEMPLATE));
+}
+
+function disambiguatedStem(title: string, authors: string, extra = ''): string {
+	const bits = [authors, extra].map(sanitizeLoose).filter(Boolean);
+	const suffix = bits.length ? ` - ${bits.join(' - ')}` : '';
+	const room = Math.max(8, 80 - suffix.length);
+	let base = sanitizeLoose(title);
+	if (!base) base = 'Untitled';
+	if (base.length > room) base = base.slice(0, room).trim() || 'Untitled';
+	let combined = `${base}${suffix}`.trim();
+	if (combined.length > 80) combined = combined.slice(combined.length - 80).trim();
+	return combined || 'Untitled';
+}
+
+function sanitizeLoose(value: string): string {
+	return normalizeText(value).replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function pathTakenByOtherBook(
+	vault: VaultLike,
+	index: BookIndex,
+	key: string,
+	path: string,
+	title: string,
+	authors: string,
+	items: Highlight[],
+): Promise<boolean> {
+	for (const [other, entry] of Object.entries(index)) {
+		if (other !== key && entry.path === path) return true;
+	}
+	if (!(await vault.exists(path))) return false;
+	const content = await vault.read(path);
+	if (content == null) return false;
+	return noteIsOtherBook(content, title, authors, items);
+}
+
+/** True when this file is already a different book's note. A matching title (and author, when both are present) is the same book. */
+function noteIsOtherBook(content: string, title: string, authors: string, items: Highlight[]): boolean {
+	const known = knownIdsInNote(content);
+	if (items.some((item) => idsOf(item).some((id) => known.has(id)))) return false;
+	const id = readFrontmatterIdentity(content);
+	const same = (a: string, b: string) => normalizeText(a).toLowerCase() === normalizeText(b).toLowerCase();
+	const titleMatch = !!id.title && same(id.title, title);
+	const authorsDiffer = !!id.authors && !!authors.trim() && !same(id.authors, authors);
+	if (titleMatch && !authorsDiffer) return false;
+	if (id.title && !titleMatch) return true;
+	if (authorsDiffer) return true;
+	return known.size > 0;
+}
+
+function readFrontmatterIdentity(content: string): { title?: string; authors?: string } {
+	const text = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+	if (!text.startsWith('---')) return {};
+	const rest = text.slice(3);
+	const end = rest.search(/\n---\s*(?:\n|$)/);
+	if (end === -1) return {};
+	const yaml = rest.slice(0, end);
+	return {
+		title: yamlValue(yaml, 'title'),
+		authors: yamlValue(yaml, 'authors') ?? yamlValue(yaml, 'author'),
+	};
+}
+
+function yamlValue(yaml: string, key: string): string | undefined {
+	for (const line of yaml.split('\n')) {
+		const m = new RegExp(`^${key}\\s*:\\s*(.*)$`).exec(line.trim());
+		if (!m) continue;
+		return parseYamlScalar(m[1].trim());
+	}
+	return undefined;
+}
+
+function parseYamlScalar(raw: string): string {
+	if (raw === '' || raw === '~' || raw === 'null' || raw === '""' || raw === "''") return '';
+	if (raw.startsWith('"')) {
+		let out = '';
+		for (let i = 1; i < raw.length; i++) {
+			const c = raw[i];
+			if (c === '\\') {
+				const n = raw[i + 1];
+				out += n === 'n' ? '\n' : (n ?? '');
+				i += 1;
+				continue;
+			}
+			if (c === '"') break;
+			out += c;
+		}
+		return out;
+	}
+	if (raw.startsWith("'")) {
+		const body = raw.endsWith("'") ? raw.slice(1, -1) : raw.slice(1);
+		return body.replace(/''/g, "'");
+	}
+	return raw.replace(/\s+#.*$/, '').trim();
 }

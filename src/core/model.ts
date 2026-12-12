@@ -64,7 +64,10 @@ export type BookIndex = Record<string, BookIndexEntry>;
 export interface SyncOptions {
 	folder: string;
 	fileNameTemplate: string;
-	noteTemplate?: string;
+	/** Blank or the default string keeps the built-in properties block. */
+	frontmatterTemplate?: string;
+	/** Blank or the default string keeps the built-in highlight layout. */
+	highlightTemplate?: string;
 	skipBookmarks: boolean;
 	index: BookIndex;
 }
@@ -86,5 +89,7 @@ export interface SyncReport {
 	changedPaths: string[];
 	/** For notes that already existed: 0-based line of the first highlight added by this import. */
 	firstNewLine: Record<string, number>;
+	/** Books saved under a different file name so they would not share a file with another book. */
+	collidedNotes: number;
 	index: BookIndex;
 }

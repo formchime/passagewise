@@ -49,8 +49,20 @@ export function normalizeAuthors(raw: string): string {
 	return value.replace(/\s+&\s+/g, '; ').replace(/\s+and\s+/g, '; ');
 }
 
+const RESERVED_FILE_CHARS = new Set('\\/:*?"<>|');
+
+/** Characters Obsidian will not put in a file name, including ASCII controls such as a line break. */
+export function hasUnsafeFileNameChar(value: string): boolean {
+	for (let i = 0; i < value.length; i++) {
+		if (value.charCodeAt(i) < 32 || RESERVED_FILE_CHARS.has(value[i])) return true;
+	}
+	return false;
+}
+
 export function sanitizeFileName(title: string): string {
-	const cleaned = normalizeText(title)
+	let safe = '';
+	for (let i = 0; i < title.length; i++) safe += title.charCodeAt(i) < 32 ? ' ' : title[i];
+	const cleaned = normalizeText(safe)
 		.replace(/[\\/:*?"<>|]/g, ' ')
 		.replace(/\s+/g, ' ')
 		.trim()

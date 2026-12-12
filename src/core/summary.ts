@@ -16,6 +16,8 @@ export interface SummaryInput {
 	unreadable: number;
 	/** Advice from the parser that is not an unreadable entry (e.g. Kobo WAL hint). */
 	warnings?: string[];
+	/** Book notes given another file name so two books would not share one file. */
+	renamedNotes?: number;
 }
 
 /** Plain-language result. Example: "Added 3 highlights to 2 books (1 new note). Skipped 2 duplicates and 1 bookmark." */
@@ -36,6 +38,11 @@ export function importSummary(s: SummaryInput): string {
 	if (s.added && s.bookmarks) skipped.push(plural(s.bookmarks, 'bookmark'));
 	if (skipped.length) lines.push(`Skipped ${joinList(skipped)}.`);
 	if (s.unreadable) lines.push(`${plural(s.unreadable, 'entry')} could not be read.`.replace('entrys', 'entries'));
+	if (s.renamedNotes) {
+		lines.push(s.renamedNotes === 1
+			? 'Saved 1 book note under another name so a different book would not be overwritten.'
+			: `Saved ${s.renamedNotes.toLocaleString('en-US')} book notes under another name so a different book would not be overwritten.`);
+	}
 	for (const w of s.warnings ?? []) lines.push(w);
 	return lines.join('\n');
 }

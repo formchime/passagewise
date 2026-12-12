@@ -2,7 +2,8 @@ import { App, FuzzyMatch, FuzzySuggestModal, Menu, Notice, Platform, Plugin, Plu
 import { BookIndex, Highlight, VaultLike } from './core/model';
 import { DetectedFormat, isProFormat, parseBinaryImport, parseImport } from './core/detect';
 import { dedupeHighlights } from './core/dedupe';
-import { syncHighlights } from './core/notes';
+import { previewFileName, previewFrontmatter, previewHighlight, syncHighlights } from './core/notes';
+import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from './core/templates';
 import { emptyResultMessage, importSummary } from './core/summary';
 import { isSqliteHeader } from './core/sqlite';
 import { looksLikeMoonReaderTxtHead } from './core/parseMoonReader';
@@ -21,6 +22,8 @@ import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE
 interface Settings {
 	folder: string;
 	fileNameTemplate: string;
+	frontmatterTemplate: string;
+	highlightTemplate: string;
 	skipBookmarks: boolean;
 	openAfter: boolean;
 	license: LicenseCache;
@@ -29,7 +32,9 @@ interface Settings {
 
 const DEFAULTS: Settings = {
 	folder: 'Highlights',
-	fileNameTemplate: '{{title}}',
+	fileNameTemplate: DEFAULT_FILE_NAME_TEMPLATE,
+	frontmatterTemplate: DEFAULT_FRONTMATTER_TEMPLATE,
+	highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
 	skipBookmarks: true,
 	openAfter: true,
 	license: { ...EMPTY_LICENSE },
@@ -347,9 +352,12 @@ export default class PassagewisePlugin extends Plugin {
 		}
 
 		const deduped = dedupeHighlights(result.highlights);
+		const templates = resolveImportTemplates(this.isPro(), this.settings);
 		const report = await syncHighlights(deduped.highlights, new VaultBridge(this.app), {
 			folder: this.settings.folder,
-			fileNameTemplate: this.settings.fileNameTemplate,
+			fileNameTemplate: templates.fileNameTemplate,
+			frontmatterTemplate: templates.frontmatterTemplate,
+			highlightTemplate: templates.highlightTemplate,
 			skipBookmarks: this.settings.skipBookmarks,
 			index: this.settings.index,
 		});
@@ -367,6 +375,7 @@ export default class PassagewisePlugin extends Plugin {
 			bookmarks: report.skippedBookmarks,
 			unreadable: result.issues.length,
 			warnings: result.warnings,
+			renamedNotes: report.collidedNotes,
 		}), 10000);
 		if (this.settings.openAfter && report.changedPaths[0]) {
 			const first = this.app.vault.getAbstractFileByPath(normalizePath(report.changedPaths[0]));
@@ -387,6 +396,65 @@ export default class PassagewisePlugin extends Plugin {
 	async saveSettings() {
 		await this.saveData({ ...this.settings, license: { ...this.settings.license, key: this.keyStore.keyForDataJson(this.settings.license.key) } });
 	}
+}
+
+interface TemplateField {
+	setPlaceholder(value: string): this;
+	setValue(value: string): this;
+	onChange(callback: (value: string) => void): this;
+	inputEl: HTMLInputElement | HTMLTextAreaElement;
+}
+
+/** Live preview under a template field. `freeNote` is shown when that field is Pro-only. */
+function attachTemplate(st: Setting, opts: {
+	multiline: boolean;
+	value: string;
+	placeholder: string;
+	rows: number;
+	reset: string;
+	pro: () => boolean;
+	/** Shown under the preview while Pro is off. Omit for settings that apply on the free version. */
+	freeNote?: string;
+	warnings: (value: string) => string[];
+	preview: (value: string) => string;
+	commit: (value: string) => Promise<void>;
+}): void {
+	st.settingEl.addClass('pw-template-setting');
+	if (opts.multiline) st.settingEl.addClass('is-multiline');
+	let draw: (value: string) => void = () => { /* filled in after the preview nodes exist */ };
+	const wire = (field: TemplateField) => {
+		field.setPlaceholder(opts.placeholder);
+		field.setValue(opts.value);
+		field.inputEl.spellcheck = false;
+		if (opts.multiline && field.inputEl instanceof HTMLTextAreaElement) field.inputEl.rows = opts.rows;
+		field.onChange((value) => {
+			draw(value);
+			void opts.commit(value);
+		});
+		st.addButton((button) => button.setButtonText('Reset to default').onClick(() => {
+			field.setValue(opts.reset);
+			draw(opts.reset);
+			void opts.commit(opts.reset);
+		}));
+	};
+	if (opts.multiline) st.addTextArea((area) => wire(area));
+	else st.addText((field) => wire(field));
+
+	const extra = st.settingEl.createDiv({ cls: 'pw-template-extra' });
+	extra.createDiv({ cls: 'pw-template-label', text: 'Preview' });
+	const pre = extra.createEl('pre', { cls: 'pw-template-preview' });
+	const warn = extra.createDiv({ cls: 'pw-template-warns' });
+	const note = extra.createDiv({ cls: 'pw-template-note' });
+	draw = (value) => {
+		pre.setText(opts.preview(value));
+		warn.empty();
+		for (const line of opts.warnings(value)) warn.createDiv({ cls: 'pw-template-warn', text: line });
+		if (opts.freeNote && !opts.pro()) {
+			note.setText(opts.freeNote);
+			note.show();
+		} else note.hide();
+	};
+	draw(opts.value);
 }
 
 /** One settings row. The same rows feed getSettingDefinitions() (Obsidian 1.13+) and display() (older). */
@@ -506,19 +574,61 @@ class PassagewiseSettingTab extends PluginSettingTab {
 	private sections(): Section[] {
 		const s = this.plugin.settings;
 		const save = () => this.plugin.saveSettings();
+		const pro = () => this.plugin.isPro();
 		const general: Row[] = [
 			{ name: 'Import highlights', desc: 'Choose a My Clippings.txt or another export. It can be on this device or already in your vault.',
 				build: (st) => st.addButton((b) => b.setButtonText('Import…').onClick(() => this.plugin.openPicker())) },
 			{ name: 'Highlights folder', desc: 'Book notes are created here. Leave empty to use the vault root.',
 				build: (st) => st.addText((t) => t.setPlaceholder('Highlights').setValue(s.folder).onChange(async (v) => { s.folder = v.trim(); await save(); })) },
-			{ name: 'Note name', desc: 'Use {{title}} and {{authors}}. Characters that are not allowed in file names are removed. Existing notes keep their names.',
-				build: (st) => st.addText((t) => t.setPlaceholder('{{title}}').setValue(s.fileNameTemplate).onChange(async (v) => { s.fileNameTemplate = v.trim() || '{{title}}'; await save(); })) },
 			{ name: 'Skip bookmarks', desc: 'Bookmarks have no text, so they are skipped unless you turn this off.',
 				build: (st) => st.addToggle((t) => t.setValue(s.skipBookmarks).onChange(async (v) => { s.skipBookmarks = v; await save(); })) },
 			{ name: 'Open the note after import',
 				build: (st) => st.addToggle((t) => t.setValue(s.openAfter).onChange(async (v) => { s.openAfter = v; await save(); })) },
 		];
-		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }];
+		const templates: Row[] = [
+			{ name: 'Note file name',
+				desc: 'Name for a new note. {{title}} and {{author}} (or {{authors}}). The preview updates as you type. Existing notes keep their names.',
+				build: (st) => attachTemplate(st, {
+					multiline: false,
+					value: s.fileNameTemplate,
+					placeholder: DEFAULT_FILE_NAME_TEMPLATE,
+					rows: 1,
+					reset: DEFAULT_FILE_NAME_TEMPLATE,
+					pro,
+					warnings: validateFileNameTemplate,
+					preview: (value) => previewFileName(s.folder, value),
+					commit: async (value) => { s.fileNameTemplate = value; await save(); },
+				}) },
+			{ name: 'Frontmatter',
+				desc: 'Properties at the top of a new note. {{title}} and {{author}}. A custom template applies with Pro. Properties already in a note are not rewritten.',
+				build: (st) => attachTemplate(st, {
+					multiline: true,
+					value: s.frontmatterTemplate,
+					placeholder: DEFAULT_FRONTMATTER_TEMPLATE,
+					rows: 6,
+					reset: DEFAULT_FRONTMATTER_TEMPLATE,
+					pro,
+					freeNote: 'Preview only. Imports keep the default layout on the free version.',
+					warnings: validateFrontmatterTemplate,
+					preview: previewFrontmatter,
+					commit: async (value) => { s.frontmatterTemplate = value; await save(); },
+				}) },
+			{ name: 'Highlight format',
+				desc: 'How each new highlight is written. {{highlight}}, {{note}}, {{page}}, {{location}}, {{date}}, {{color}}, {{chapter}}, {{title}}, {{author}} and {{meta}}. A ^pw- block id is added at the end even when this template leaves it out, so a later import can skip it. A custom format applies with Pro.',
+				build: (st) => attachTemplate(st, {
+					multiline: true,
+					value: s.highlightTemplate,
+					placeholder: DEFAULT_HIGHLIGHT_TEMPLATE,
+					rows: 8,
+					reset: DEFAULT_HIGHLIGHT_TEMPLATE,
+					pro,
+					freeNote: 'Preview only. Imports keep the default layout on the free version.',
+					warnings: validateHighlightTemplate,
+					preview: previewHighlight,
+					commit: async (value) => { s.highlightTemplate = value; await save(); },
+				}) },
+		];
+		return [{ rows: general }, { heading: 'Templates', rows: templates }, { heading: 'Pro', rows: this.proRows() }];
 	}
 
 	private static fill(st: Setting, r: Row): void | (() => void) {
