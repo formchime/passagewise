@@ -1156,9 +1156,11 @@ jobs.push(test('Template warnings, Pro gate, and the renamed-note sentence', () 
 		highlightTemplate: '{{highlight}}',
 	};
 	const free = resolveImportTemplates(false, custom);
-	eq(free.fileNameTemplate, DEFAULT_FILE_NAME_TEMPLATE);
+	eq(free.fileNameTemplate, '{{author}}', 'a saved file name stays available without Pro');
 	eq(free.frontmatterTemplate, DEFAULT_FRONTMATTER_TEMPLATE);
 	eq(free.highlightTemplate, DEFAULT_HIGHLIGHT_TEMPLATE);
+	const blankFree = resolveImportTemplates(false, { fileNameTemplate: '  ', frontmatterTemplate: 'x', highlightTemplate: 'y' });
+	eq(blankFree.fileNameTemplate, DEFAULT_FILE_NAME_TEMPLATE);
 	const pro = resolveImportTemplates(true, custom);
 	eq(pro.fileNameTemplate, '{{author}}');
 	eq(pro.highlightTemplate, '{{highlight}}');
@@ -1176,6 +1178,64 @@ jobs.push(test('A frontmatter template that already has a Highlights heading is 
 	eq(body.split('## Highlights').length, 2, body);
 	assert(body.includes(blockId(item.id)), body);
 	assert(body.startsWith('---\ntitle: "Pride and Prejudice"\n---'), body);
+}));
+
+jobs.push(test('A saved 0.2.x file name still applies without Pro, and a lost index does not create a second note', async () => {
+	const items = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights.filter((h) => h.kind !== 'bookmark')).highlights;
+	const saved = '{{title}} - {{authors}}';
+	const resolved = resolveImportTemplates(false, {
+		fileNameTemplate: saved,
+		frontmatterTemplate: 'title: {{title}}',
+		highlightTemplate: '{{highlight}}',
+	});
+	eq(resolved.fileNameTemplate, saved);
+	eq(resolved.frontmatterTemplate, DEFAULT_FRONTMATTER_TEMPLATE);
+	eq(resolved.highlightTemplate, DEFAULT_HIGHLIGHT_TEMPLATE);
+	const vault = new MemoryVault();
+	const opts = { folder: 'Highlights', ...resolved, skipBookmarks: true, index: {} };
+	const first = await syncHighlights(items, vault, opts);
+	const path = 'Highlights/Pride and Prejudice - Jane Austen.md';
+	assert(vault.files.has(path), [...vault.files.keys()].join(', '));
+	assert(vault.files.has("Highlights/Alice's Adventures in Wonderland - Lewis Carroll.md"));
+	const note = vault.files.get(path)!;
+	assert(note.startsWith('---\ntitle: "Pride and Prejudice"\nauthors: "Jane Austen"\n---'), 'free import must keep the default properties');
+	assert(note.includes('\n> It is a truth'), 'free import must keep the default highlight layout');
+	eq(first.createdNotes, 2);
+	const again = await syncHighlights(items, vault, opts);
+	eq(again.newHighlights, 0);
+	eq(again.createdNotes, 0);
+	eq(vault.files.size, 2, 'a lost index must not add a note under the plain title');
+	eq(vault.files.get(path), note);
+	assert(!vault.files.has('Highlights/Pride and Prejudice.md'));
+}));
+
+jobs.push(test('A closing code fence keeps the block id on the next line', () => {
+	const item = extraPride('A quote that is long enough to sit above a fence.', 40)[0];
+	const rendered = renderHighlight('{{highlight}}\n\n```\ncode\n```', item);
+	const lines = rendered.split('\n');
+	eq(lines[lines.length - 1], blockId(item.id));
+	eq(lines[lines.length - 2].trim(), '```');
+	assert(!lines[lines.length - 2].includes('^pw-'), lines[lines.length - 2]);
+	assert(knownIdsInNote(rendered).has(item.id), rendered);
+	const tilde = renderHighlight('{{highlight}}\n\n~~~\ncode\n~~~', item);
+	const tildeLines = tilde.split('\n');
+	eq(tildeLines[tildeLines.length - 1], blockId(item.id));
+	eq(tildeLines[tildeLines.length - 2].trim(), '~~~');
+}));
+
+jobs.push(test('^{{id}} is one caret, and a note keeps the template indentation', () => {
+	const item = extraPride('A quote that is long enough to render beside a note.', 50)[0];
+	item.note = 'first line\nsecond line';
+	const caret = renderHighlight('^{{id}}', item);
+	eq(caret, blockId(item.id));
+	assert(!caret.includes('^^'), caret);
+	const both = renderHighlight('{{highlight}} ^{{blockId}}', item);
+	eq(both.split(blockId(item.id)).length, 2, both);
+	assert(!both.includes('^^'), both);
+	const listed = renderHighlight('- {{highlight}}\n  {{note}}', item);
+	assert(listed.includes('- A quote that is long enough to render beside a note.'), listed);
+	assert(listed.includes('\n  first line\n  second line'), listed);
+	assert(listed.trimEnd().endsWith(blockId(item.id)), listed);
 }));
 
 jobs.push(test('{{author}} is a file name variable, and {{authors}} still works', () => {

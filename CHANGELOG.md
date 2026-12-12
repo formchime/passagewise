@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- Custom templates for the note file name, the frontmatter, and each highlight. Settings shows a live preview and Reset to default. The templates apply while Passagewise Pro is active. On the free version the preview still works, and imports keep the default layout.
+- Custom templates for the note file name, the frontmatter, and each highlight. Settings shows a live preview and Reset to default. The file name applies on every import. Frontmatter and highlight templates apply while Passagewise Pro is active. On the free version the preview still works, and imports keep the default properties and highlight layout.
 - The default note is unchanged.
 - A highlight always ends with its `^pw-` block id, including when the template leaves it out, so a later import still skips highlights that are already in the note.
 - If a file name would belong to a different book, that book is saved under another name. The other note is not overwritten.

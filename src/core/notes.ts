@@ -113,16 +113,24 @@ function locationRange(item: Highlight): string {
 	return `${item.location.start}${end}`;
 }
 
+/** A Markdown fence. The block id must not sit on this line, or the fence never closes. */
+function isFenceLine(line: string): boolean {
+	return /^\s{0,3}(?:`{3,}|~{3,})/.test(line);
+}
+
 function ensureBlockId(body: string, idToken: string): string {
 	let text = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
 	if (!text) text = '(bookmark)';
 	const escaped = idToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const ends = new RegExp(`${escaped}\\s*$`);
 	const lines = text.split('\n');
-	if (new RegExp(`${escaped}\\s*$`).test(lines[lines.length - 1])) return lines.join('\n');
+	const last = lines[lines.length - 1];
+	if (ends.test(last) && !isFenceLine(last.replace(ends, ''))) return lines.join('\n');
 	const stripped = text.replace(new RegExp(`\\s*${escaped}`, 'g'), '').replace(/[ \t]+$/gm, '').trim();
 	const base = stripped || '(bookmark)';
 	const out = base.split('\n');
-	out[out.length - 1] = `${out[out.length - 1]} ${idToken}`;
+	if (isFenceLine(out[out.length - 1])) out.push(idToken);
+	else out[out.length - 1] = `${out[out.length - 1]} ${idToken}`;
 	return out.join('\n');
 }
 

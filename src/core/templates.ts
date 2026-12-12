@@ -54,17 +54,21 @@ export interface TemplateSettings {
 	highlightTemplate: string;
 }
 
-/** Free imports always use the built-in layout. Pro uses what was saved, and a blank field is the default. */
+/**
+ * The note file name is a free setting (it already was in 0.2.x). A blank name is the book title.
+ * Frontmatter and highlight templates apply only while Pro is on; otherwise the built-in layout is used.
+ */
 export function resolveImportTemplates(isPro: boolean, settings: TemplateSettings): TemplateSettings {
+	const fileNameTemplate = settings.fileNameTemplate.trim() || DEFAULT_FILE_NAME_TEMPLATE;
 	if (!isPro) {
 		return {
-			fileNameTemplate: DEFAULT_FILE_NAME_TEMPLATE,
+			fileNameTemplate,
 			frontmatterTemplate: DEFAULT_FRONTMATTER_TEMPLATE,
 			highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
 		};
 	}
 	return {
-		fileNameTemplate: settings.fileNameTemplate.trim() || DEFAULT_FILE_NAME_TEMPLATE,
+		fileNameTemplate,
 		frontmatterTemplate: isDefaultFrontmatterTemplate(settings.frontmatterTemplate)
 			? DEFAULT_FRONTMATTER_TEMPLATE
 			: settings.frontmatterTemplate,
@@ -159,10 +163,14 @@ function hasOwn(obj: Record<string, string>, key: string): boolean {
 	return Object.keys(obj).indexOf(key) !== -1;
 }
 
+/** A line that is indentation, an optional quote marker, and one variable. Group 3 is the `{{…}}` token. */
+const ONLY_VAR = /^([ \t]*)(> ?)?[ \t]*(\{\{\s*([A-Za-z][\w]*)\s*\}\})[ \t]*$/;
+
 /**
  * Custom highlight body, without the block id (the caller appends ^pw-…).
  * A line that is only an empty variable is left out. `p. {{page}}` is left out when there is no page.
- * `> {{highlight}}` repeats the quote marker on each line.
+ * Leading spaces and a `>` marker are repeated on every line of a multi-line value.
+ * `{{id}}` and `{{blockId}}` are `^pw-…`. A caret already written before either variable is not repeated.
  */
 export function renderHighlightTemplate(
 	template: string,
@@ -172,16 +180,18 @@ export function renderHighlightTemplate(
 	const lines = normalizeTemplate(template).split('\n');
 	const out: { text: string; fromValue: boolean }[] = [];
 	for (const line of lines) {
-		const only = /^(\s*>\s?)?\s*\{\{\s*([A-Za-z][\w]*)\s*\}\}\s*$/.exec(line);
+		const only = ONLY_VAR.exec(line);
 		if (only) {
-			const prefix = only[1] ?? '';
-			const name = only[2];
+			const indent = only[1];
+			const quote = only[2] ?? '';
+			const name = only[4];
 			if (!hasOwn(vars, name)) {
 				out.push({ text: line, fromValue: false });
 				continue;
 			}
-			const raw = valueOf(name, vars, escapeLine, prefix.includes('>'));
+			const raw = blockToken(name, valueOf(name, vars, escapeLine, quote.includes('>')), line, line.indexOf(only[3]));
 			if (!raw) continue;
+			const prefix = indent + quote;
 			for (const part of raw.split('\n')) out.push({ text: `${prefix}${part}`, fromValue: true });
 			continue;
 		}
@@ -189,11 +199,54 @@ export function renderHighlightTemplate(
 			out.push({ text: '', fromValue: false });
 			continue;
 		}
+		if (hasMultilineValue(line, vars, escapeLine)) {
+			for (const part of expandMultilineLine(line, vars, escapeLine)) out.push({ text: part, fromValue: true });
+			continue;
+		}
 		const filled = fillLine(line, vars, escapeLine);
 		if (!filled && line.includes('{{')) continue;
 		out.push({ text: filled, fromValue: false });
 	}
 	return collapseLines(out);
+}
+
+/** `^{{id}}` stays a single caret. `{{id}}` and `{{blockId}}` are both the full `^pw-…` token. */
+function blockToken(name: string, value: string, source: string, offset: number): string {
+	if ((name === 'id' || name === 'blockId') && value.startsWith('^') && offset > 0 && source[offset - 1] === '^') return value.slice(1);
+	return value;
+}
+
+function hasMultilineValue(line: string, vars: Record<string, string>, escapeLine: (line: string) => string): boolean {
+	const quoted = /^\s*>/.test(line);
+	for (const match of line.matchAll(/\{\{\s*([A-Za-z][\w]*)\s*\}\}/g)) {
+		if (!hasOwn(vars, match[1])) continue;
+		if (valueOf(match[1], vars, escapeLine, quoted).includes('\n')) return true;
+	}
+	return false;
+}
+
+function expandMultilineLine(line: string, vars: Record<string, string>, escapeLine: (line: string) => string): string[] {
+	const indent = (/^([ \t]*)/.exec(line) ?? ['', ''])[1];
+	const quoted = /^\s*>/.test(line);
+	const cont = indent + (quoted ? '> ' : '');
+	const rows = [''];
+	let last = 0;
+	for (const match of line.matchAll(/\{\{\s*([A-Za-z][\w]*)\s*\}\}/g)) {
+		rows[rows.length - 1] += line.slice(last, match.index);
+		last = match.index + match[0].length;
+		const name = match[1];
+		if (!hasOwn(vars, name)) {
+			rows[rows.length - 1] += match[0];
+			continue;
+		}
+		const raw = blockToken(name, valueOf(name, vars, escapeLine, quoted), line, match.index);
+		if (!raw) continue;
+		const parts = raw.split('\n');
+		rows[rows.length - 1] += parts[0];
+		for (let i = 1; i < parts.length; i++) rows.push(cont + parts[i]);
+	}
+	rows[rows.length - 1] += line.slice(last);
+	return rows.map((row) => row.replace(/[ \t]+$/g, ''));
 }
 
 function valueOf(name: string, vars: Record<string, string>, escapeLine: (line: string) => string, quoted: boolean): string {
@@ -215,9 +268,9 @@ function fillLine(line: string, vars: Record<string, string>, escapeLine: (line:
 function fillSegment(segment: string, vars: Record<string, string>, escapeLine: (line: string) => string, quoted: boolean): string {
 	let sawEmpty = false;
 	let sawValue = false;
-	const replaced = segment.replace(VAR_RE, (full, name: string) => {
+	const replaced = segment.replace(VAR_RE, (full, name: string, offset: number) => {
 		if (!hasOwn(vars, name)) return full;
-		const raw = valueOf(name, vars, escapeLine, quoted).replace(/\n/g, ' ');
+		const raw = blockToken(name, valueOf(name, vars, escapeLine, quoted), segment, offset).replace(/\n/g, ' ');
 		if (!raw) {
 			sawEmpty = true;
 			return '';

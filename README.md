@@ -58,7 +58,7 @@ Re-import rules:
 
 Settings → Passagewise has three templates: the note file name, the frontmatter, and the format of each highlight. Each one has a live preview and **Reset to default**.
 
-Custom templates apply while Passagewise Pro is active. On the free version the preview still updates, and imports keep the default layout above.
+The note file name applies on every import. Frontmatter and highlight templates apply while Passagewise Pro is active. On the free version the preview of those two still updates, and imports keep the default properties and highlight layout above.
 
 | Variable | Inserts |
 |---|---|
@@ -72,11 +72,14 @@ Custom templates apply while Passagewise Pro is active. On the free version the 
 | `{{color}}` | Highlight colour, when the export has one |
 | `{{chapter}}` | Chapter title, when the export has one |
 | `{{meta}}` | The default metadata line (`p. 3 · loc. 41–45 · 2016-03-26`, plus chapter and Moon+ Reader colour when those are shown today) |
-| `{{blockId}}` | The `^pw-…` id for that highlight |
+| `{{blockId}}` | The block id for that highlight, `^pw-…` |
+| `{{id}}` | The same `^pw-…` token as `{{blockId}}` |
 
-`> {{highlight}}` puts a quote marker on every line of a multi-line highlight. Empty variables are left out, so `p. {{page}}` disappears when there is no page.
+`> {{highlight}}` puts a quote marker on every line of a multi-line highlight. Leading spaces on a template line are kept on every line of a multi-line value, so `  {{note}}` stays indented. Empty variables are left out, so `p. {{page}}` disappears when there is no page.
 
-Every highlight still ends with its `^pw-` block id, even when the template does not mention `{{blockId}}`. Re-import uses that id, so a custom format does not create duplicates.
+`{{id}}` and `{{blockId}}` both insert `^pw-…`. A caret already written before either variable is not repeated, so `^{{id}}` is `^pw-…` and not `^^pw-…`.
+
+Every highlight still ends with its `^pw-` block id, even when the template does not mention `{{blockId}}`. Re-import uses that id, so a custom format does not create duplicates. If the highlight ends on a code fence (` ``` ` or `~~~`), the id goes on the next line so the fence still closes.
 
 The default file name is `{{title}}`. A template without `{{title}}` (for example only `{{author}}`) can be the same for two books. Settings warns about that, and about characters a file name cannot contain (`\ / : * ? " < > |`). Those characters are removed. The warning does not stop the import: the second book gets a suffix instead of being written into the first book's note.
 

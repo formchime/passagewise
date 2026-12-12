@@ -405,7 +405,7 @@ interface TemplateField {
 	inputEl: HTMLInputElement | HTMLTextAreaElement;
 }
 
-/** Live preview under a template field. Free users can edit and preview; import ignores custom text until Pro is on. */
+/** Live preview under a template field. `freeNote` is shown when that field is Pro-only. */
 function attachTemplate(st: Setting, opts: {
 	multiline: boolean;
 	value: string;
@@ -413,6 +413,8 @@ function attachTemplate(st: Setting, opts: {
 	rows: number;
 	reset: string;
 	pro: () => boolean;
+	/** Shown under the preview while Pro is off. Omit for settings that apply on the free version. */
+	freeNote?: string;
 	warnings: (value: string) => string[];
 	preview: (value: string) => string;
 	commit: (value: string) => Promise<void>;
@@ -447,11 +449,10 @@ function attachTemplate(st: Setting, opts: {
 		pre.setText(opts.preview(value));
 		warn.empty();
 		for (const line of opts.warnings(value)) warn.createDiv({ cls: 'pw-template-warn', text: line });
-		if (opts.pro()) note.hide();
-		else {
-			note.setText('Preview only. Imports keep the default layout on the free version.');
+		if (opts.freeNote && !opts.pro()) {
+			note.setText(opts.freeNote);
 			note.show();
-		}
+		} else note.hide();
 	};
 	draw(opts.value);
 }
@@ -586,7 +587,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 		];
 		const templates: Row[] = [
 			{ name: 'Note file name',
-				desc: 'Name for a new note. {{title}} and {{author}} (or {{authors}}). A custom name applies with Pro; until then the book title is used. The preview updates as you type. Existing notes keep their names.',
+				desc: 'Name for a new note. {{title}} and {{author}} (or {{authors}}). The preview updates as you type. Existing notes keep their names.',
 				build: (st) => attachTemplate(st, {
 					multiline: false,
 					value: s.fileNameTemplate,
@@ -607,6 +608,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 					rows: 6,
 					reset: DEFAULT_FRONTMATTER_TEMPLATE,
 					pro,
+					freeNote: 'Preview only. Imports keep the default layout on the free version.',
 					warnings: validateFrontmatterTemplate,
 					preview: previewFrontmatter,
 					commit: async (value) => { s.frontmatterTemplate = value; await save(); },
@@ -620,6 +622,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 					rows: 8,
 					reset: DEFAULT_HIGHLIGHT_TEMPLATE,
 					pro,
+					freeNote: 'Preview only. Imports keep the default layout on the free version.',
 					warnings: validateHighlightTemplate,
 					preview: previewHighlight,
 					commit: async (value) => { s.highlightTemplate = value; await save(); },
