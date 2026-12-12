@@ -19,6 +19,8 @@ Passagewise Pro (Kobo, KOReader, and Moon+ Reader imports) is a one-time purchas
 2. Pick **Choose a file on this device…** (for example `My Clippings.txt` on a connected Kindle, or a file from the Files app on a phone), or pick an export file that is already in your vault.
 3. Passagewise creates one note per book in the `Highlights` folder and opens the first note it changed. If that note already existed, it opens at the first new highlight.
 
+**Upgrade to Pro or enter license key** opens Settings → Passagewise at the Pro section.
+
 Files already in the vault also have **Import highlights** in their right-click menu. Note that Obsidian's file list hides `.txt`, `.html`, `.json`, `.lua`, `.sqlite` and `.mrexpt` files unless "Detect all file extensions" is on; the import picker always lists them.
 
 ## What a book note looks like

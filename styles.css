@@ -17,3 +17,19 @@
 .passagewise-settings .setting-item-description { line-height: 1.45; }
 .passagewise-suggestion-note { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-top: 2px; }
 .passagewise-file-input { display: none; }
+
+/* Quiet text control on the Pro-import notice. It only opens settings. */
+.notice button.pw-open-pro {
+	display: block;
+	margin-top: 6px;
+	padding: 0;
+	border: none;
+	background: none;
+	box-shadow: none;
+	color: var(--text-accent);
+	font: inherit;
+	text-align: left;
+	text-decoration: underline;
+	cursor: pointer;
+}
+.theme-light .notice button.pw-open-pro { color: color-mix(in srgb, var(--text-accent) 65%, var(--text-normal)); }
