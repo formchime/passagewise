@@ -93,6 +93,10 @@ Templates are saved in this plugin's settings on the device. They are not sent a
 - No telemetry, analytics or ads. Highlights, book titles, note contents, file names and vault names are never sent anywhere.
 - The license key is kept in Obsidian Keychain (Obsidian 1.11.4+), otherwise in this plugin's `data.json`.
 
+## Payment disclosure
+
+The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
+
 ## Known limits
 
 - No test against a physical Kindle, Kobo, KOReader, or Moon+ Reader device; fixtures are synthetic (see `test/fixtures/SOURCES.md`).

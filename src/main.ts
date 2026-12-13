@@ -14,7 +14,8 @@ import { KeyStore, selectKeyStore } from './license/keyStore';
 import { BuyGate } from './license/buyGate';
 import { CHECKOUT_READY, CHECKOUT_URL } from './license/checkout';
 import { ConsentState, openCheckoutIfConsented } from './license/consent';
-import { buildConsentBlock } from './license/consentUi';
+import { PAID_HINT_CLASS, buildConsentBlock, linkBundleMention, showPaidGuidance } from './license/consentUi';
+import { GET_PRO_DESCRIPTION, PaidGuidanceSession, ProOfferState, proOfferVisible, revealPaidGuidance } from './license/proOffer';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
 import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
@@ -464,6 +465,8 @@ interface Section { heading?: string; rows: Row[] }
 class PassagewiseSettingTab extends PluginSettingTab {
 	private buyGate: BuyGate | null = null;
 	private consent: ConsentState | null = null;
+	/** Post-purchase line for this settings visit only. Cleared in hide(). Not saved. */
+	private paidGuidance = new PaidGuidanceSession();
 	private keyDraft = '';
 	/** Set when Pro settings are opened; cleared once consent is in view, the gate has settled, or the tab hides. */
 	private pendingScrollToPro = false;
@@ -475,6 +478,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 		this.cancelScrollToPro();
 		this.buyGate = null;
 		this.consent = null;
+		this.paidGuidance.reset();
 	}
 
 	/** Scroll to Pro / consent after the tab is drawn. Retries are cleared in hide() and onunload(). */
@@ -533,21 +537,34 @@ class PassagewiseSettingTab extends PluginSettingTab {
 				void gate.ensure(() => this.refresh());
 			} });
 
-		const gateState = () => this.buyGate?.current ?? 'unknown';
+		const offerState = (): ProOfferState => ({ pro, checkoutReady: CHECKOUT_READY, gate: this.buyGate?.current ?? 'unknown' });
 		const buyRows: Row[] = [
-			{ name: 'Passagewise Pro', desc: 'Adds Kobo and KOReader imports. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
-			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
-			{ name: 'Passagewise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.', visible: () => CHECKOUT_READY && !pro && gateState() === 'error' },
-			{ name: 'Get Passagewise Pro', desc: 'Kobo and KOReader imports. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.',
-				visible: () => CHECKOUT_READY && !pro && gateState() === 'show',
+			{ name: 'Passagewise Pro', desc: 'Adds Kobo and KOReader imports. US$12 once. Not on sale yet.',
+				visible: () => proOfferVisible('not-on-sale', offerState()) },
+			{ name: 'Checking region…', visible: () => proOfferVisible('checking', offerState()) },
+			{ name: 'Passagewise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.',
+				visible: () => proOfferVisible('region-error', offerState()) },
+			{ name: 'Get Passagewise Pro', desc: GET_PRO_DESCRIPTION,
+				visible: () => proOfferVisible('buy', offerState()),
 				build: (st) => {
 					st.infoEl.querySelectorAll('.pw-consent-block').forEach((e) => e.remove());
+					const openUrl = (u: string) => { window.open(u); };
+					linkBundleMention(st.descEl, openUrl);
 					const consent = this.consent = new ConsentState();
-					const { block } = buildConsentBlock(st.infoEl, consent, () => openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
-						if (!CHECKOUT_READY) { new Notice('Passagewise Pro is not on sale yet.'); return; }
-						window.open(u);
-					}), (u) => { window.open(u); });
-					return () => block.remove();
+					const { block } = buildConsentBlock(st.infoEl, consent, () => revealPaidGuidance(
+						openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
+							if (!CHECKOUT_READY) { new Notice('Passagewise Pro is not on sale yet.'); return; }
+							openUrl(u);
+						}),
+						this.paidGuidance,
+						() => { showPaidGuidance(st.infoEl); },
+					), openUrl);
+					if (this.paidGuidance.visible) showPaidGuidance(st.infoEl);
+					return () => {
+						block.remove();
+						const hint = st.infoEl.querySelector(`.${PAID_HINT_CLASS}`);
+						if (hint) hint.remove();
+					};
 				} },
 		];
 		const keyFirst = !!lic.state.key;

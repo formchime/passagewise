@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- After Buy opens checkout, the Get Passagewise Pro row shows where Polar emails the license key and where to paste it. The line lasts only until you leave settings. It is not saved.
+- The Get Passagewise Pro description ends with a static line about the four-plugin bundle (US$39, link to the bundle page). Nothing is loaded from the internet. The line is part of that row, so it stays hidden when Pro is already active or the region check does not show Buy.
+
 ## 0.3.0
 
 - Custom templates for the note file name, the frontmatter, and each highlight. Settings shows a live preview and Reset to default. The file name applies on every import. Frontmatter and highlight templates apply while Passagewise Pro is active. On the free version the preview still works, and imports keep the default properties and highlight layout.

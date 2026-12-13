@@ -8,6 +8,7 @@
 .pw-buy-button { margin-top: 8px; }
 .pw-buy-button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .pw-consent-hint { margin-top: 6px; color: var(--text-muted); font-size: var(--font-ui-small); }
+.pw-paid-hint { margin-top: 8px; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
 .pw-consent-hint.pw-consent-hint-error { color: var(--text-error); }
 .theme-light .pw-consent-hint.pw-consent-hint-error { color: color-mix(in srgb, var(--text-error) 80%, var(--text-normal)); }
 .theme-dark .pw-consent-hint.pw-consent-hint-error { color: color-mix(in srgb, var(--text-error) 85%, var(--text-normal)); }

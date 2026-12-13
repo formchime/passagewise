@@ -17,6 +17,10 @@ import { describeImportFile, shouldSniffTxt, SNIFF_MAX_BYTES } from '../src/core
 import { renderItem } from '../src/core/notes';
 import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from '../src/core/templates';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
+import { TERMS_URL, ConsentState, openCheckoutIfConsented } from '../src/license/consent';
+import { PAID_HINT_CLASS, buildConsentBlock, linkBundleMention, showPaidGuidance } from '../src/license/consentUi';
+import { BUNDLE_MENTION, BUNDLE_URL, GET_PRO_DESCRIPTION, PAID_GUIDANCE, PaidGuidanceSession, ProOfferKind, ProOfferState, proOfferVisible, revealPaidGuidance } from '../src/license/proOffer';
+import { BuyState } from '../src/license/buyGate';
 import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, findProScrollTarget, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from '../src/proEntry';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
 import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
@@ -1244,6 +1248,269 @@ jobs.push(test('{{author}} is a file name variable, and {{authors}} still works'
 	eq(notePath('Highlights', 'Foo: Bar * Baz', '', '{{title}}'), 'Highlights/Foo Bar Baz.md');
 	assert(validateFileNameTemplate('{{title}}\nextra').some((w) => w.includes('line break')));
 	eq(notePath('Highlights', 'Emma', 'Jane Austen', '{{title}}\nextra'), 'Highlights/Emma extra.md');
+}));
+
+const OFFER_KINDS: ProOfferKind[] = ['not-on-sale', 'checking', 'region-error', 'buy'];
+const GATES: BuyState[] = ['unknown', 'show', 'hide', 'error'];
+
+function visibleKinds(state: ProOfferState): ProOfferKind[] {
+	return OFFER_KINDS.filter((kind) => proOfferVisible(kind, state));
+}
+
+/** Minimal stand-in for Obsidian's HTMLElement helpers used by the consent block. */
+class OfferDom {
+	tag: string;
+	className = '';
+	text = '';
+	attrs: Record<string, string> = {};
+	children: OfferDom[] = [];
+	parent: OfferDom | null = null;
+	checked = false;
+	private listeners: Record<string, Array<(e: { preventDefault(): void; stopPropagation(): void }) => void>> = {};
+
+	constructor(tag: string) { this.tag = tag; }
+
+	get textContent(): string {
+		return this.text + this.children.map((c) => c.textContent).join('');
+	}
+
+	set textContent(value: string) {
+		this.text = value;
+		this.children = [];
+	}
+
+	get parentElement(): OfferDom | null { return this.parent; }
+
+	empty(): void {
+		this.text = '';
+		this.children = [];
+	}
+
+	appendText(val: string): void {
+		const node = new OfferDom('#text');
+		node.text = val;
+		this.appendChild(node);
+	}
+
+	appendChild(child: OfferDom): OfferDom {
+		if (child.parent) child.detach();
+		child.parent = this;
+		this.children.push(child);
+		return child;
+	}
+
+	detach(): void {
+		if (!this.parent) return;
+		this.parent.children = this.parent.children.filter((c) => c !== this);
+		this.parent = null;
+	}
+
+	remove(): void { this.detach(); }
+
+	createEl(tag: string, opts?: { cls?: string; text?: string; type?: string; attr?: Record<string, string | number | boolean | null> }): OfferDom {
+		const el = new OfferDom(tag);
+		if (opts?.cls) el.className = opts.cls;
+		if (opts?.text) el.text = opts.text;
+		if (opts?.type) el.attrs.type = opts.type;
+		if (opts?.attr) {
+			for (const [key, value] of Object.entries(opts.attr)) if (value != null) el.attrs[key] = String(value);
+		}
+		this.appendChild(el);
+		return el;
+	}
+
+	createDiv(opts?: { cls?: string; text?: string }): OfferDom { return this.createEl('div', opts); }
+	createSpan(opts?: { cls?: string; text?: string }): OfferDom { return this.createEl('span', opts); }
+
+	setAttr(key: string, value: string): void { this.attrs[key] = value; }
+	removeAttribute(key: string): void { delete this.attrs[key]; }
+	addClass(cls: string): void {
+		const parts = new Set(this.className.split(/\s+/).filter(Boolean));
+		parts.add(cls);
+		this.className = [...parts].join(' ');
+	}
+	removeClass(cls: string): void {
+		this.className = this.className.split(/\s+/).filter((part) => part && part !== cls).join(' ');
+	}
+	focus(): void { /* consent UI moves focus to the checkbox */ }
+
+	addEventListener(type: string, fn: (e: { preventDefault(): void; stopPropagation(): void }) => void): void {
+		(this.listeners[type] ??= []).push(fn);
+	}
+
+	dispatch(type: string): { prevented: boolean; stopped: boolean } {
+		let prevented = false;
+		let stopped = false;
+		const event = { preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } };
+		for (const fn of this.listeners[type] ?? []) fn(event);
+		return { prevented, stopped };
+	}
+
+	querySelector(sel: string): OfferDom | null {
+		for (const child of this.children) {
+			if (child.matches(sel)) return child;
+			const found = child.querySelector(sel);
+			if (found) return found;
+		}
+		return null;
+	}
+
+	private matches(sel: string): boolean {
+		return sel.startsWith('.') && this.className.split(/\s+/).includes(sel.slice(1));
+	}
+}
+
+function walkEls(root: OfferDom, visit: (el: OfferDom) => void): void {
+	visit(root);
+	for (const child of root.children) walkEls(child, visit);
+}
+
+jobs.push(test('Get Pro row: bundle line only when Pro is off and the region allows purchase', () => {
+	const lead = 'Kobo and KOReader imports. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. ';
+	eq(GET_PRO_DESCRIPTION, lead + BUNDLE_MENTION);
+	assert(GET_PRO_DESCRIPTION.includes('US$39'), GET_PRO_DESCRIPTION);
+	eq(BUNDLE_URL, 'https://formchime.com/obsidian-bundle/');
+	eq(PAID_GUIDANCE, 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.');
+
+	for (const gate of GATES) {
+		eq(visibleKinds({ pro: true, checkoutReady: true, gate }).length, 0, `pro hides every row (${gate})`);
+		eq(visibleKinds({ pro: true, checkoutReady: false, gate }).join(','), '', `pro hides the not-on-sale row (${gate})`);
+	}
+	for (const gate of GATES) eq(visibleKinds({ pro: false, checkoutReady: false, gate }).join(','), 'not-on-sale', gate);
+	eq(visibleKinds({ pro: false, checkoutReady: true, gate: 'unknown' }).join(','), 'checking');
+	eq(visibleKinds({ pro: false, checkoutReady: true, gate: 'error' }).join(','), 'region-error');
+	eq(visibleKinds({ pro: false, checkoutReady: true, gate: 'hide' }).join(','), '', 'blocked region hides the buy row and the bundle line with it');
+	eq(visibleKinds({ pro: false, checkoutReady: true, gate: 'show' }).join(','), 'buy');
+
+	const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
+	assert(mainSrc.includes('desc: GET_PRO_DESCRIPTION'), 'the buy row description is the shared string');
+	assert(mainSrc.includes("proOfferVisible('buy'"), 'buy row visibility uses the shared gate');
+	assert(!mainSrc.includes('US$39'), 'the price string stays in the shared copy, not a second copy');
+	assert(!mainSrc.includes('successUrl'), 'no custom success page');
+	const calls = (src: string, re: RegExp) => (src.match(re) ?? []).length;
+	let requestCalls = 0;
+	let opens = 0;
+	let fetches = 0;
+	const files: string[] = [];
+	const walk = (p: string) => {
+		for (const name of readdirSync(p)) {
+			const next = join(p, name);
+			if (statSync(next).isDirectory()) walk(next);
+			else if (extname(next) === '.ts') files.push(next);
+		}
+	};
+	walk(srcRoot);
+	for (const file of files) {
+		const text = readFileSync(file, 'utf8');
+		requestCalls += calls(text, /await requestUrl\s*\(/g);
+		opens += calls(text, /window\.open\s*\(/g);
+		fetches += calls(text, /\bfetch\s*\(/g);
+		if (file.endsWith(`${join('license', 'proOffer.ts')}`) || file.endsWith(`${join('license', 'consentUi.ts')}`)) {
+			assert(!/requestUrl\s*\(/.test(text) && !/\bfetch\s*\(/.test(text) && !/window\.open\s*\(/.test(text), file);
+		}
+	}
+	eq(requestCalls, 3, 'region and license HTTP calls are unchanged');
+	eq(opens, 1, 'checkout, terms, privacy, and the bundle link share one window.open');
+	eq(fetches, 0);
+	const bundleFiles = files.filter((file) => readFileSync(file, 'utf8').includes('obsidian-bundle'));
+	eq(bundleFiles.length, 1);
+	assert(bundleFiles[0].endsWith('proOffer.ts'));
+}));
+
+jobs.push(test('Paid guidance shows only after checkout opens, and the bundle link matches the consent links', () => {
+	const session = new PaidGuidanceSession();
+	let shown = 0;
+	eq(revealPaidGuidance(false, session, () => { shown++; }), false);
+	eq(session.visible, false);
+	eq(shown, 0);
+	eq(revealPaidGuidance(true, session, () => { shown++; }), true);
+	eq(session.visible, true);
+	eq(shown, 1);
+	session.noteOpened(false);
+	eq(session.visible, true, 'a later refused click does not hide the line during this visit');
+	session.reset();
+	eq(session.visible, false, 'leaving settings clears the line');
+
+	const parent = new OfferDom('div');
+	parent.textContent = GET_PRO_DESCRIPTION;
+	const opened: string[] = [];
+	const link = linkBundleMention(parent as unknown as HTMLElement, (url) => { opened.push(url); });
+	assert(link, 'bundle sentence becomes a link');
+	const anchor = parent.children.find((child) => child.tag === 'a');
+	assert(anchor, 'anchor appended to the description');
+	eq(anchor!.attrs.href, BUNDLE_URL);
+	eq(anchor!.attrs.target, '_blank');
+	eq(anchor!.attrs.rel, 'noopener');
+	assert(anchor!.textContent.includes('US$39'), anchor!.textContent);
+	assert(parent.textContent.includes(BUNDLE_MENTION));
+	assert(parent.textContent.includes('US$12 once'), 'the existing price sentence stays');
+	const bundleClick = anchor!.dispatch('click');
+	assert(bundleClick.prevented && bundleClick.stopped);
+	eq(opened.join(','), BUNDLE_URL);
+
+	const visit = new PaidGuidanceSession();
+	const row = new OfferDom('div');
+	const consent = new ConsentState();
+	const urls: string[] = [];
+	const ui = buildConsentBlock(row as unknown as HTMLElement, consent, () => revealPaidGuidance(
+		openCheckoutIfConsented(consent, CHECKOUT_URL, (url) => { urls.push(url); }),
+		visit,
+		() => { showPaidGuidance(row as unknown as HTMLElement); },
+	), (url) => { urls.push(`link:${url}`); });
+	const button = ui.button as unknown as OfferDom;
+	const blocked = button.dispatch('click');
+	assert(blocked.prevented, 'unchecked Buy does not open checkout');
+	eq(urls.length, 0);
+	eq(visit.visible, false);
+	eq(row.querySelector(`.${PAID_HINT_CLASS}`), null);
+
+	const terms = (() => {
+		let found: OfferDom | null = null;
+		walkEls(row, (el) => { if (el.attrs.href === TERMS_URL) found = el; });
+		return found;
+	})();
+	assert(terms, 'terms link still present');
+	const termsClick = (terms as OfferDom).dispatch('click');
+	assert(termsClick.prevented && termsClick.stopped);
+	eq(urls.join(','), `link:${TERMS_URL}`);
+	eq(consent.isChecked, false, 'the terms link does not check the box');
+
+	consent.set(true);
+	button.dispatch('click');
+	eq(urls[1], CHECKOUT_URL);
+	eq(visit.visible, true);
+	const hint = row.querySelector(`.${PAID_HINT_CLASS}`);
+	assert(hint, 'paid line is shown after checkout opens');
+	eq(hint!.textContent, PAID_GUIDANCE);
+	showPaidGuidance(row as unknown as HTMLElement);
+	let hints = 0;
+	walkEls(row, (el) => { if (el.className.split(/\s+/).includes(PAID_HINT_CLASS)) hints++; });
+	eq(hints, 1, 'showing the line again does not duplicate it');
+
+	const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
+	assert(mainSrc.includes('this.paidGuidance.reset()'), 'hide() clears the line');
+	assert(mainSrc.includes('revealPaidGuidance('), 'Buy uses the shared reveal helper');
+	assert(!mainSrc.includes('paidGuidance:'), 'the line is not a settings field');
+	const saveBody = mainSrc.slice(mainSrc.indexOf('async saveSettings()'), mainSrc.indexOf('async saveSettings()') + 500);
+	assert(saveBody.includes('saveData({ ...this.settings'), saveBody);
+	assert(!saveBody.includes('paidGuidance') && !saveBody.includes('PAID_GUIDANCE'), 'checkout guidance is not written to data.json');
+}));
+
+jobs.push(test('README discloses the in-plugin bundle line and leaves Network use unchanged', () => {
+	const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
+	const networkAt = readme.indexOf('## Network use\n');
+	const nextHeading = readme.indexOf('\n## ', networkAt + 1);
+	const network = readme.slice(networkAt, nextHeading);
+	assert(network.includes('https://formchime.com/api/region'), network);
+	assert(network.includes('No telemetry, analytics or ads.'), network);
+	assert(!network.includes('obsidian-bundle'), 'the bundle line is not a network-use change');
+	assert(!network.includes('US$39'), network);
+	const disclosure = 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.';
+	const payAt = readme.indexOf('## Payment disclosure\n');
+	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
+	const payEnd = readme.indexOf('\n## ', payAt + 1);
+	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}`);
+	eq(readme.split(disclosure).length, 2, 'the disclosure sentence appears once');
 }));
 
 void (async () => {

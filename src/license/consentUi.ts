@@ -1,4 +1,8 @@
 import { CONSENT_HINT, ConsentState, PRIVACY_URL, TERMS_URL } from './consent';
+import { BUNDLE_MENTION, BUNDLE_URL, PAID_GUIDANCE } from './proOffer';
+
+/** Class of the one-line note shown after checkout opens. */
+export const PAID_HINT_CLASS = 'pw-paid-hint';
 
 let seq = 0;
 
@@ -26,11 +30,8 @@ export function buildConsentBlock(
 	const text = label.createSpan({ cls: 'pw-consent-text' });
 	const links: HTMLElement[] = [];
 	const link = (s: string, url: string) => {
-		const a = text.createEl('a', { cls: 'pw-consent-link', text: s, attr: { href: url, target: '_blank', rel: 'noopener' } });
-		a.createSpan({ cls: 'pw-sr-only', text: ' (opens in new window)' });
 		// Opening a link must not toggle the checkbox (the label would otherwise forward the click).
-		a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openUrl(url); });
-		links.push(a);
+		links.push(appendExternalLink(text, s, url, openUrl));
 	};
 	text.appendText('I agree to the ');
 	link('Terms of Service', TERMS_URL);
@@ -69,4 +70,35 @@ export function buildConsentBlock(
 	});
 
 	return { box, button, hint, block, label, links };
+}
+
+/**
+ * Same anchor as the Terms and Privacy links: href, new window, rel=noopener,
+ * and a click that opens the URL through openUrl instead of navigating the settings view.
+ */
+function appendExternalLink(parent: HTMLElement, text: string, url: string, openUrl: (url: string) => void): HTMLAnchorElement {
+	const a = parent.createEl('a', { cls: 'pw-consent-link', text, attr: { href: url, target: '_blank', rel: 'noopener' } });
+	a.createSpan({ cls: 'pw-sr-only', text: ' (opens in new window)' });
+	a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openUrl(url); });
+	return a;
+}
+
+/**
+ * Turn the bundle sentence at the end of the Get Pro description into a link.
+ * No-op when that sentence is not in the description.
+ */
+export function linkBundleMention(descEl: HTMLElement, openUrl: (url: string) => void): HTMLAnchorElement | null {
+	const text = descEl.textContent ?? '';
+	const at = text.indexOf(BUNDLE_MENTION);
+	if (at < 0) return null;
+	descEl.empty();
+	if (at > 0) descEl.appendText(text.slice(0, at));
+	return appendExternalLink(descEl, BUNDLE_MENTION, BUNDLE_URL, openUrl);
+}
+
+/** One static line under the Get Pro row. A second call keeps the line already there. */
+export function showPaidGuidance(parent: HTMLElement): HTMLElement {
+	const found = parent.querySelector(`.${PAID_HINT_CLASS}`);
+	if (found) return found as HTMLElement;
+	return parent.createDiv({ cls: PAID_HINT_CLASS, text: PAID_GUIDANCE });
 }
