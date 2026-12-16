@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Importing a Kobo, KOReader or Moon+ Reader file on the free version: the notice now says how many highlights and books the file holds (counted on your device) before saying that format is part of Pro. Still one notice per session.
+- A free Kindle import while custom properties or highlight templates are saved: the import summary adds one line saying the notes use the default layout, with See Passagewise Pro and Don't show again. At most once per session, never when Pro is on, and never again after Don't show again. Nothing is sent anywhere.
+
 ## 0.3.1
 
 - After Buy opens checkout, the Get Passagewise Pro row shows where Polar emails the license key and where to paste it. The line lasts only until you leave settings. It is not saved.

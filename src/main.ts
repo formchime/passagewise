@@ -3,7 +3,7 @@ import { BookIndex, Highlight, VaultLike } from './core/model';
 import { DetectedFormat, isProFormat, parseBinaryImport, parseImport } from './core/detect';
 import { dedupeHighlights } from './core/dedupe';
 import { previewFileName, previewFrontmatter, previewHighlight, syncHighlights } from './core/notes';
-import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from './core/templates';
+import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, isDefaultFrontmatterTemplate, isDefaultHighlightTemplate, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from './core/templates';
 import { emptyResultMessage, importSummary } from './core/summary';
 import { isSqliteHeader } from './core/sqlite';
 import { looksLikeMoonReaderTxtHead } from './core/parseMoonReader';
@@ -18,6 +18,7 @@ import { PAID_HINT_CLASS, buildConsentBlock, linkBundleMention, showPaidGuidance
 import { GET_PRO_DESCRIPTION, PaidGuidanceSession, ProOfferState, proOfferVisible, revealPaidGuidance } from './license/proOffer';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+import { TEMPLATE_OFFER_FEATURE, countImportable, proFormatNoticeText, renderTemplateOffer, templateOfferText } from './proMoments';
 import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
 
 interface Settings {
@@ -27,6 +28,8 @@ interface Settings {
 	highlightTemplate: string;
 	skipBookmarks: boolean;
 	openAfter: boolean;
+	/** The template line under a free import summary was turned off with "Don't show again". */
+	templateOfferDismissed: boolean;
 	license: LicenseCache;
 	index: BookIndex;
 }
@@ -38,6 +41,7 @@ const DEFAULTS: Settings = {
 	highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
 	skipBookmarks: true,
 	openAfter: true,
+	templateOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 	index: {},
 };
@@ -238,10 +242,11 @@ export default class PassagewisePlugin extends Plugin {
 	}
 
 	/** User tried to import a Pro format. One notice per feature per session; the link only opens settings. */
-	private showProImportNotice(format: DetectedFormat): void {
+	private showProImportNotice(format: DetectedFormat, highlights: readonly Highlight[]): void {
 		const plan = planProNotice(this.proNoticesSeen, PRO_IMPORT_FEATURE, CHECKOUT_READY);
 		if (plan === 'skip') return;
-		const text = proImportNoticeText(formatLabel(format), CHECKOUT_READY);
+		const label = formatLabel(format);
+		const text = proFormatNoticeText(label, CHECKOUT_READY, countImportable(highlights, this.settings.skipBookmarks), proImportNoticeText(label, CHECKOUT_READY));
 		if (plan === 'text') { new Notice(text, 10000); return; }
 		const notice = new Notice(text, 10000);
 		// messageEl is 1.8.7, newer than minAppVersion 1.5.0. noticeEl (0.9.7) is deprecated in the types but is the element every supported app has. The button is appended after the text.
@@ -335,7 +340,7 @@ export default class PassagewisePlugin extends Plugin {
 			return;
 		}
 		if (isProFormat(format) && !this.isPro()) {
-			this.showProImportNotice(format);
+			this.showProImportNotice(format, result.highlights);
 			return;
 		}
 		if (format === 'kobo-sqlite' && size > 20 * 1024 * 1024 && Platform.isMobile) {
@@ -365,7 +370,13 @@ export default class PassagewisePlugin extends Plugin {
 		this.settings.index = report.index;
 		await this.saveSettings();
 		if (result.issues.length) console.warn(`Passagewise: ${result.issues.length} entr${result.issues.length === 1 ? 'y' : 'ies'} could not be read`, result.issues);
-		new Notice(importSummary({
+		const templateOffer = templateOfferText({
+			isPro: this.isPro(), checkoutReady: CHECKOUT_READY, dismissed: this.settings.templateOfferDismissed,
+			shownThisSession: this.proNoticesSeen.has(TEMPLATE_OFFER_FEATURE), wroteNotes: report.changedPaths.length > 0,
+			customFrontmatter: !isDefaultFrontmatterTemplate(this.settings.frontmatterTemplate),
+			customHighlight: !isDefaultHighlightTemplate(this.settings.highlightTemplate),
+		});
+		const summary = new Notice(importSummary({
 			name,
 			added: report.newHighlights,
 			books: report.booksWritten,
@@ -377,7 +388,15 @@ export default class PassagewisePlugin extends Plugin {
 			unreadable: result.issues.length,
 			warnings: result.warnings,
 			renamedNotes: report.collidedNotes,
-		}), 10000);
+		}), templateOffer ? 15000 : 10000);
+		if (templateOffer) {
+			this.proNoticesSeen.add(TEMPLATE_OFFER_FEATURE);
+			// Same element as the Pro-import notice button: noticeEl exists on every supported app version.
+			renderTemplateOffer((summary as unknown as { noticeEl: HTMLElement }).noticeEl, templateOffer, {
+				open: () => { summary.hide(); this.openProSettings(); },
+				dismiss: () => { summary.hide(); this.settings.templateOfferDismissed = true; void this.saveSettings(); },
+			});
+		}
 		if (this.settings.openAfter && report.changedPaths[0]) {
 			const first = this.app.vault.getAbstractFileByPath(normalizePath(report.changedPaths[0]));
 			// An updated note opens at the first new highlight (it is usually at the end), a new note at the top.
