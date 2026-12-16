@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- License activation and validation requests now send the `Polar-Version: 2026-10` header, so they keep using the current Polar API version after Polar switches unversioned requests to 2027-01 on January 11, 2027. No change to license behavior.
+
 ## 0.3.2
 
 - Importing a Kobo, KOReader or Moon+ Reader file on the free version: the notice now says how many highlights and books the file holds (counted on your device) before saying that format is part of Pro. Still one notice per session.
