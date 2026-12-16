@@ -97,6 +97,8 @@ Templates are saved in this plugin's settings on the device. They are not sent a
 
 The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
+On the free version, importing a Kobo, KOReader or Moon+ Reader file shows how many highlights and books it holds (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Nothing is sent anywhere.
+
 ## Known limits
 
 - No test against a physical Kindle, Kobo, KOReader, or Moon+ Reader device; fixtures are synthetic (see `test/fixtures/SOURCES.md`).

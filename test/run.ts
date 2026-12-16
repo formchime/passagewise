@@ -1509,7 +1509,9 @@ jobs.push(test('README discloses the in-plugin bundle line and leaves Network us
 	const payAt = readme.indexOf('## Payment disclosure\n');
 	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
 	const payEnd = readme.indexOf('\n## ', payAt + 1);
-	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}`);
+	// 0.3.2: the free-version Pro moments are disclosed right after the bundle line.
+	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows how many highlights and books it holds (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Nothing is sent anywhere.';
+	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}\n\n${moments}`);
 	eq(readme.split(disclosure).length, 2, 'the disclosure sentence appears once');
 }));
 
