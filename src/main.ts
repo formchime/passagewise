@@ -1,10 +1,11 @@
-import { App, FuzzyMatch, FuzzySuggestModal, Menu, Notice, Platform, Plugin, PluginSettingTab, Setting, SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, normalizePath, requestUrl, requireApiVersion } from 'obsidian';
-import { BookIndex, Highlight, VaultLike } from './core/model';
+import { App, FuzzyMatch, FuzzySuggestModal, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, normalizePath, requestUrl, requireApiVersion } from 'obsidian';
+import { BookIndex, BookSyncLine, Highlight, VaultLike } from './core/model';
 import { DetectedFormat, isProFormat, parseBinaryImport, parseImport } from './core/detect';
 import { dedupeHighlights } from './core/dedupe';
-import { previewFileName, previewFrontmatter, previewHighlight, syncHighlights } from './core/notes';
+import { previewFileName, previewFrontmatter, previewHighlight, previewHighlights, syncHighlights } from './core/notes';
 import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_FRONTMATTER_TEMPLATE, DEFAULT_HIGHLIGHT_TEMPLATE, isDefaultFrontmatterTemplate, isDefaultHighlightTemplate, resolveImportTemplates, validateFileNameTemplate, validateFrontmatterTemplate, validateHighlightTemplate } from './core/templates';
 import { emptyResultMessage, importSummary } from './core/summary';
+import { HighlightStyle, booksInExport, importPreviewBookLine, importPreviewDetails, importPreviewHeadline, importResultHeadline, lockedProPreview, normalizeHighlightStyle, parseNoteTags } from './core/importPreview';
 import { isSqliteHeader } from './core/sqlite';
 import { looksLikeMoonReaderTxtHead } from './core/parseMoonReader';
 import { describeImportFile, shouldSniffTxt } from './core/fileLabel';
@@ -18,8 +19,8 @@ import { PAID_HINT_CLASS, buildConsentBlock, linkBundleMention, showPaidGuidance
 import { GET_PRO_DESCRIPTION, PaidGuidanceSession, ProOfferState, proOfferVisible, revealPaidGuidance } from './license/proOffer';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
-import { TEMPLATE_OFFER_FEATURE, countImportable, proFormatNoticeText, renderTemplateOffer, templateOfferText } from './proMoments';
-import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, planProNotice, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
+import { TEMPLATE_OFFER_FEATURE, renderTemplateOffer, templateOfferText } from './proMoments';
+import { OPEN_PRO_SETTINGS_LABEL, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, proConsentIsShown, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
 
 interface Settings {
 	folder: string;
@@ -28,6 +29,12 @@ interface Settings {
 	highlightTemplate: string;
 	skipBookmarks: boolean;
 	openAfter: boolean;
+	/** Show a dry-run summary before writing notes. */
+	previewBeforeImport: boolean;
+	/** Default highlight layout. A custom Pro highlight template overrides this. */
+	highlightStyle: HighlightStyle;
+	/** Comma-separated tags written on new notes that use the default properties. */
+	noteTags: string;
 	/** The template line under a free import summary was turned off with "Don't show again". */
 	templateOfferDismissed: boolean;
 	license: LicenseCache;
@@ -41,6 +48,9 @@ const DEFAULTS: Settings = {
 	highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
 	skipBookmarks: true,
 	openAfter: true,
+	previewBeforeImport: true,
+	highlightStyle: 'blockquote',
+	noteTags: '',
 	templateOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 	index: {},
@@ -135,6 +145,92 @@ class ImportPickerModal extends FuzzySuggestModal<PickItem> {
 	onChooseItem(item: PickItem): void { this.onChoose(item); }
 }
 
+type PreviewChoice = 'import' | 'cancel' | 'pro';
+
+interface PreviewModalSpec {
+	title: string;
+	headline: string;
+	details: string[];
+	books: string[];
+	footer: string;
+	confirmLabel: string | null;
+	proLabel: string | null;
+}
+
+class ImportPreviewModal extends Modal {
+	private settled = false;
+	constructor(app: App, private spec: PreviewModalSpec, private onChoice: (choice: PreviewChoice) => void) {
+		super(app);
+	}
+	onOpen(): void {
+		const spec = this.spec;
+		this.titleEl.setText(spec.title);
+		this.contentEl.addClass('passagewise-preview');
+		this.contentEl.createEl('p', { cls: 'passagewise-preview-headline', text: spec.headline });
+		for (const line of spec.details) this.contentEl.createEl('p', { cls: 'passagewise-preview-detail', text: line });
+		if (spec.books.length) {
+			const list = this.contentEl.createEl('ul', { cls: 'passagewise-preview-books' });
+			for (const row of spec.books) list.createEl('li', { text: row });
+		}
+		if (spec.footer) this.contentEl.createEl('p', { cls: 'passagewise-preview-footer', text: spec.footer });
+		const actions = this.contentEl.createDiv({ cls: 'passagewise-preview-actions' });
+		actions.createEl('button', { text: spec.confirmLabel ? 'Cancel' : 'Close', attr: { type: 'button' } })
+			.addEventListener('click', () => this.finish('cancel'));
+		if (spec.proLabel) {
+			actions.createEl('button', { cls: 'mod-cta', text: spec.proLabel, attr: { type: 'button' } })
+				.addEventListener('click', () => this.finish('pro'));
+		}
+		if (spec.confirmLabel) {
+			actions.createEl('button', { cls: 'mod-cta', text: spec.confirmLabel, attr: { type: 'button' } })
+				.addEventListener('click', () => this.finish('import'));
+		}
+	}
+	onClose(): void {
+		this.contentEl.empty();
+		this.finish('cancel', false);
+	}
+	private finish(choice: PreviewChoice, closeModal = true): void {
+		if (this.settled) return;
+		this.settled = true;
+		this.onChoice(choice);
+		if (closeModal) this.close();
+	}
+}
+
+function askPreview(app: App, spec: PreviewModalSpec): Promise<PreviewChoice> {
+	return new Promise((resolve) => {
+		new ImportPreviewModal(app, spec, resolve).open();
+	});
+}
+
+class ImportResultModal extends Modal {
+	constructor(
+		app: App,
+		private books: BookSyncLine[],
+		private onOpenNote: (path: string) => void,
+	) {
+		super(app);
+	}
+	onOpen(): void {
+		this.titleEl.setText(importResultHeadline(this.books.length));
+		this.contentEl.addClass('passagewise-preview');
+		this.contentEl.createEl('p', { cls: 'passagewise-preview-detail', text: 'Open a note from this import. An updated note opens at the first new highlight.' });
+		const list = this.contentEl.createEl('ul', { cls: 'passagewise-preview-books' });
+		for (const book of this.books) {
+			const row = list.createEl('li');
+			const added = book.added === 1 ? '1 new highlight' : `${book.added.toLocaleString('en-US')} new highlights`;
+			row.createEl('button', { cls: 'passagewise-preview-open', text: `${book.title}: ${added}`, attr: { type: 'button' } })
+				.addEventListener('click', () => {
+					this.close();
+					this.onOpenNote(book.path);
+				});
+		}
+		const actions = this.contentEl.createDiv({ cls: 'passagewise-preview-actions' });
+		actions.createEl('button', { text: 'Close', attr: { type: 'button' } }).addEventListener('click', () => this.close());
+	}
+	onClose(): void { this.contentEl.empty(); }
+}
+
 function describeFile(file: TFile, pro: boolean, moonTxt = false): string {
 	return describeImportFile(file.name, file.extension, pro, moonTxt);
 }
@@ -170,6 +266,9 @@ export default class PassagewisePlugin extends Plugin {
 	/** Pro-import notices already shown this session, one per feature. */
 	private readonly proNoticesSeen = new Set<string>();
 	private busy = false;
+	/** Notes created or updated by the last import in this session. */
+	private lastImportNotes: BookSyncLine[] = [];
+	private lastImportLines: Record<string, number> = {};
 
 	async onload() {
 		await this.loadSettings();
@@ -196,6 +295,15 @@ export default class PassagewisePlugin extends Plugin {
 				// A Markdown note counts too: Moon+ Reader's "Share notes & highlights (TXT)" can be shared straight into a note.
 				if (!file || !(IMPORT_EXTENSIONS.has(file.extension.toLowerCase()) || file.extension.toLowerCase() === 'md')) return false;
 				if (!checking) void this.importVaultFile(file);
+				return true;
+			},
+		});
+		this.addCommand({
+			id: 'open-last-import-notes',
+			name: 'Open notes from the last import',
+			checkCallback: (checking) => {
+				if (!this.lastImportNotes.length) return false;
+				if (!checking) this.openLastImportNotes();
 				return true;
 			},
 		});
@@ -239,19 +347,6 @@ export default class PassagewisePlugin extends Plugin {
 		// `app.setting` is Obsidian's internal settings UI and is not on the public App type.
 		const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
 		openPluginProSettings(setting, this.manifest.id, () => this.settingTab.scheduleScrollToPro());
-	}
-
-	/** User tried to import a Pro format. One notice per feature per session; the link only opens settings. */
-	private showProImportNotice(format: DetectedFormat, highlights: readonly Highlight[]): void {
-		const plan = planProNotice(this.proNoticesSeen, PRO_IMPORT_FEATURE, CHECKOUT_READY);
-		if (plan === 'skip') return;
-		const label = formatLabel(format);
-		const text = proFormatNoticeText(label, CHECKOUT_READY, countImportable(highlights, this.settings.skipBookmarks), proImportNoticeText(label, CHECKOUT_READY));
-		if (plan === 'text') { new Notice(text, 10000); return; }
-		const notice = new Notice(text, 10000);
-		// messageEl is 1.8.7, newer than minAppVersion 1.5.0. noticeEl (0.9.7) is deprecated in the types but is the element every supported app has. The button is appended after the text.
-		const button = (notice as unknown as { noticeEl: HTMLElement }).noticeEl.createEl('button', { cls: 'pw-open-pro', text: OPEN_PRO_SETTINGS_LABEL, attr: { type: 'button' } });
-		button.addEventListener('click', () => { this.openProSettings(); notice.hide(); });
 	}
 
 	/** Moon+ Reader shared TXT check per vault file, kept while the file is unchanged. Only used to label the import list. */
@@ -340,7 +435,7 @@ export default class PassagewisePlugin extends Plugin {
 			return;
 		}
 		if (isProFormat(format) && !this.isPro()) {
-			this.showProImportNotice(format, result.highlights);
+			await this.showLockedProPreview(name, format, result.highlights);
 			return;
 		}
 		if (format === 'kobo-sqlite' && size > 20 * 1024 * 1024 && Platform.isMobile) {
@@ -359,16 +454,46 @@ export default class PassagewisePlugin extends Plugin {
 
 		const deduped = dedupeHighlights(result.highlights);
 		const templates = resolveImportTemplates(this.isPro(), this.settings);
-		const report = await syncHighlights(deduped.highlights, new VaultBridge(this.app), {
+		const syncOptions = {
 			folder: this.settings.folder,
 			fileNameTemplate: templates.fileNameTemplate,
 			frontmatterTemplate: templates.frontmatterTemplate,
 			highlightTemplate: templates.highlightTemplate,
+			highlightStyle: this.settings.highlightStyle,
+			noteTags: parseNoteTags(this.settings.noteTags),
 			skipBookmarks: this.settings.skipBookmarks,
 			index: this.settings.index,
-		});
+		};
+		const vault = new VaultBridge(this.app);
+		if (this.settings.previewBeforeImport) {
+			const preview = await previewHighlights(deduped.highlights, vault, syncOptions);
+			const input = {
+				name,
+				formatLabel: formatLabel(format),
+				books: preview.books,
+				newHighlights: preview.newHighlights,
+				alreadyInNotes: preview.alreadyInNotes,
+				duplicates: deduped.skipped,
+				bookmarks: preview.skippedBookmarks,
+				unreadable: result.issues.length,
+				warnings: result.warnings,
+			};
+			const choice = await askPreview(this.app, {
+				title: 'Import preview',
+				headline: importPreviewHeadline(input),
+				details: importPreviewDetails(input),
+				books: preview.books.map(importPreviewBookLine),
+				footer: preview.newHighlights ? 'Nothing is written until you press Import. Existing text in a note is never rewritten.' : '',
+				confirmLabel: preview.newHighlights ? 'Import' : null,
+				proLabel: null,
+			});
+			if (choice !== 'import') return;
+		}
+		const report = await syncHighlights(deduped.highlights, vault, syncOptions);
 		this.settings.index = report.index;
 		await this.saveSettings();
+		this.lastImportNotes = report.books.filter((book) => book.changed);
+		this.lastImportLines = report.firstNewLine;
 		if (result.issues.length) console.warn(`Passagewise: ${result.issues.length} entr${result.issues.length === 1 ? 'y' : 'ies'} could not be read`, result.issues);
 		const templateOffer = templateOfferText({
 			isPro: this.isPro(), checkoutReady: CHECKOUT_READY, dismissed: this.settings.templateOfferDismissed,
@@ -397,18 +522,57 @@ export default class PassagewisePlugin extends Plugin {
 				dismiss: () => { summary.hide(); this.settings.templateOfferDismissed = true; void this.saveSettings(); },
 			});
 		}
-		if (this.settings.openAfter && report.changedPaths[0]) {
-			const first = this.app.vault.getAbstractFileByPath(normalizePath(report.changedPaths[0]));
-			// An updated note opens at the first new highlight (it is usually at the end), a new note at the top.
-			const line = report.firstNewLine[report.changedPaths[0]];
-			if (first instanceof TFile) await this.app.workspace.getLeaf(false).openFile(first, line != null ? { eState: { line } } : undefined);
+		if (this.lastImportNotes.length > 1) {
+			new ImportResultModal(this.app, this.lastImportNotes, (path) => { void this.openImportedNote(path, report.firstNewLine[path]); }).open();
+		} else if (this.settings.openAfter && report.changedPaths[0]) {
+			await this.openImportedNote(report.changedPaths[0], report.firstNewLine[report.changedPaths[0]]);
 		}
+	}
+
+	private async openImportedNote(path: string, line?: number): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(normalizePath(path));
+		// An updated note opens at the first new highlight (it is usually at the end), a new note at the top.
+		if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file, line != null ? { eState: { line } } : undefined);
+	}
+
+	private openLastImportNotes(): void {
+		if (this.lastImportNotes.length === 1) {
+			void this.openImportedNote(this.lastImportNotes[0].path, this.lastImportLines[this.lastImportNotes[0].path]);
+			return;
+		}
+		if (this.lastImportNotes.length > 1) {
+			new ImportResultModal(this.app, this.lastImportNotes, (path) => { void this.openImportedNote(path, this.lastImportLines[path]); }).open();
+		}
+	}
+
+	/** Free version: list the books in a Pro-format file, then offer Pro settings. Nothing is written. */
+	private async showLockedProPreview(name: string, format: DetectedFormat, highlights: readonly Highlight[]): Promise<void> {
+		const books = booksInExport(highlights, this.settings.skipBookmarks);
+		const preview = lockedProPreview(formatLabel(format), name, books, CHECKOUT_READY);
+		const choice = await askPreview(this.app, {
+			title: 'Import preview',
+			headline: preview.headline,
+			details: [],
+			books: preview.books,
+			footer: preview.footer,
+			confirmLabel: null,
+			proLabel: CHECKOUT_READY ? OPEN_PRO_SETTINGS_LABEL : null,
+		});
+		if (choice === 'pro') this.openProSettings();
 	}
 
 	async loadSettings() {
 		const raw = ((await this.loadData()) ?? {}) as Partial<Settings> & { pro?: unknown };
 		delete raw.pro; // prototype field, never trusted
-		this.settings = { ...DEFAULTS, ...raw, license: { ...EMPTY_LICENSE, ...(raw.license ?? {}) }, index: raw.index || {} };
+		this.settings = {
+			...DEFAULTS,
+			...raw,
+			highlightStyle: normalizeHighlightStyle(raw.highlightStyle),
+			noteTags: typeof raw.noteTags === 'string' ? raw.noteTags : '',
+			previewBeforeImport: raw.previewBeforeImport !== false,
+			license: { ...EMPTY_LICENSE, ...(raw.license ?? {}) },
+			index: raw.index || {},
+		};
 		this.keyStore = selectKeyStore(this.app);
 		this.settings.license.key = this.keyStore.load(this.settings.license.key);
 	}
@@ -620,6 +784,16 @@ class PassagewiseSettingTab extends PluginSettingTab {
 				build: (st) => st.addToggle((t) => t.setValue(s.skipBookmarks).onChange(async (v) => { s.skipBookmarks = v; await save(); })) },
 			{ name: 'Open the note after import',
 				build: (st) => st.addToggle((t) => t.setValue(s.openAfter).onChange(async (v) => { s.openAfter = v; await save(); })) },
+			{ name: 'Preview before writing notes', desc: 'Show the detected format, books, and new versus already-imported highlights before anything is written. Turn this off to import as soon as a file is chosen.',
+				build: (st) => st.addToggle((t) => t.setValue(s.previewBeforeImport).onChange(async (v) => { s.previewBeforeImport = v; await save(); })) },
+			{ name: 'Highlight style', desc: 'Blockquote is the original layout. Callout writes each new highlight as an Obsidian quote callout. A custom highlight template (Pro) overrides this. Highlights already in a note are not rewritten.',
+				build: (st) => st.addDropdown((d) => d
+					.addOption('blockquote', 'Blockquote')
+					.addOption('callout', 'Callout')
+					.setValue(s.highlightStyle)
+					.onChange(async (v) => { s.highlightStyle = normalizeHighlightStyle(v); await save(); this.refresh(); })) },
+			{ name: 'Tags on new notes', desc: 'Comma-separated tags added to a new book note, for example highlights, kindle. Leave empty for none. Existing notes are not rewritten. A custom properties template (Pro) is left as you wrote it.',
+				build: (st) => st.addText((t) => t.setPlaceholder('highlights').setValue(s.noteTags).onChange(async (v) => { s.noteTags = v; await save(); })) },
 		];
 		const templates: Row[] = [
 			{ name: 'Note file name',
@@ -646,7 +820,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 					pro,
 					freeNote: 'Preview only. Imports keep the default layout on the free version.',
 					warnings: validateFrontmatterTemplate,
-					preview: previewFrontmatter,
+					preview: (value) => previewFrontmatter(value, parseNoteTags(s.noteTags)),
 					commit: async (value) => { s.frontmatterTemplate = value; await save(); },
 				}) },
 			{ name: 'Highlight format',
@@ -660,7 +834,7 @@ class PassagewiseSettingTab extends PluginSettingTab {
 					pro,
 					freeNote: 'Preview only. Imports keep the default layout on the free version.',
 					warnings: validateHighlightTemplate,
-					preview: previewHighlight,
+					preview: (value) => previewHighlight(value, s.highlightStyle),
 					commit: async (value) => { s.highlightTemplate = value; await save(); },
 				}) },
 		];

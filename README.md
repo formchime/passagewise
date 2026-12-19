@@ -17,7 +17,8 @@ Passagewise Pro (Kobo, KOReader, and Moon+ Reader imports) is a one-time purchas
 
 1. Click the highlighter icon in the ribbon, or run **Import highlights** from the command palette.
 2. Pick **Choose a file on this device…** (for example `My Clippings.txt` on a connected Kindle, or a file from the Files app on a phone), or pick an export file that is already in your vault.
-3. Passagewise creates one note per book in the `Highlights` folder and opens the first note it changed. If that note already existed, it opens at the first new highlight.
+3. A preview shows the detected format, each book, and how many highlights are new versus already in your notes. Nothing is written until you press **Import**. Turn **Preview before writing notes** off in settings to import as soon as a file is chosen.
+4. Passagewise creates one note per book in the `Highlights` folder. If one note changed, it opens that note (an existing note opens at the first new highlight). If several notes changed, a list lets you open any of them. **Open notes from the last import** does the same later in the session.
 
 **Upgrade to Pro or enter license key** opens Settings → Passagewise at the Pro section.
 
@@ -25,7 +26,9 @@ Files already in the vault also have **Import highlights** in their right-click 
 
 ## What a book note looks like
 
-This is the default layout. It is unchanged when the templates in settings are left as they are.
+This is the default layout. It is unchanged when the templates in settings are left as they are, Highlight style is Blockquote, and Tags on new notes is empty.
+
+Settings → Passagewise can switch new highlights to an Obsidian quote callout (`> [!quote]`). Highlights already in a note are not rewritten. A custom highlight template (Pro) overrides the style. **Tags on new notes** adds a `tags` list to a new book note only.
 
 ```
 ---
@@ -97,7 +100,7 @@ Templates are saved in this plugin's settings on the device. They are not sent a
 
 The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
-On the free version, importing a Kobo, KOReader or Moon+ Reader file shows how many highlights and books it holds (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Nothing is sent anywhere.
+On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Nothing is sent anywhere.
 
 ## Known limits
 
