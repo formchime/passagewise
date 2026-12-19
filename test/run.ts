@@ -7,7 +7,8 @@ import { detectBinaryFormat, detectFormat, isProFormat, parseImport, parseBinary
 import { parseKoboSqlite } from '../src/core/parseKobo';
 import { isSqliteHeader, readSqlite } from '../src/core/sqlite';
 import { dedupeHighlights } from '../src/core/dedupe';
-import { applyRegion, blockId, knownIdsInNote, notePath, previewFileName, previewFrontmatter, previewHighlight, renderHighlight, syncHighlights } from '../src/core/notes';
+import { applyRegion, blockId, knownIdsInNote, notePath, previewFileName, previewFrontmatter, previewHighlight, previewHighlights, renderCallout, renderHighlight, syncHighlights } from '../src/core/notes';
+import { booksInExport, importPreviewBookLine, importPreviewDetails, importPreviewHeadline, importResultHeadline, lockedProPreview, normalizeHighlightStyle, parseNoteTags } from '../src/core/importPreview';
 import { VaultLike } from '../src/core/model';
 import { bookKey } from '../src/core/text';
 import { emptyResultMessage, importSummary } from '../src/core/summary';
@@ -1510,9 +1511,145 @@ jobs.push(test('README discloses the in-plugin bundle line and leaves Network us
 	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
 	const payEnd = readme.indexOf('\n## ', payAt + 1);
 	// 0.3.2: the free-version Pro moments are disclosed right after the bundle line.
-	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows how many highlights and books it holds (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Nothing is sent anywhere.';
+	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Nothing is sent anywhere.';
 	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}\n\n${moments}`);
 	eq(readme.split(disclosure).length, 2, 'the disclosure sentence appears once');
+}));
+
+jobs.push(test('Highlight style: default stays blockquote; callout is opt-in and keeps the block id', () => {
+	eq(normalizeHighlightStyle(undefined), 'blockquote');
+	eq(normalizeHighlightStyle('callout'), 'callout');
+	eq(normalizeHighlightStyle('nope'), 'blockquote');
+	const item = parseKindleClippings(fixture('clippings-en.txt')).highlights.find((h) => /truth universally/.test(h.text) && h.note)!;
+	eq(renderHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, item), renderItem(item));
+	eq(renderHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, item, 'blockquote'), renderItem(item));
+	const callout = renderCallout(item);
+	eq(renderHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, item, 'callout'), callout);
+	assert(callout.startsWith('> [!quote]\n> '), callout);
+	assert(callout.includes('\n> The famous opening: social pressure, not romance.\n'), callout);
+	assert(callout.endsWith(blockId(item.id)), callout);
+	assert(knownIdsInNote(callout).has(item.id), callout);
+	eq(renderHighlight('{{highlight}}', item, 'callout'), renderHighlight('{{highlight}}', item), 'a custom template ignores the style setting');
+	eq(previewHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, 'callout').startsWith('> [!quote]'), true);
+	eq(previewHighlight(DEFAULT_HIGHLIGHT_TEMPLATE), previewHighlight(DEFAULT_HIGHLIGHT_TEMPLATE, 'blockquote'));
+}));
+
+jobs.push(test('Callout notes: first import, re-import adds nothing, later highlight stays a callout', async () => {
+	const items = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights.filter((h) => h.kind !== 'bookmark')).highlights;
+	const vault = new MemoryVault();
+	const opts = { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {}, highlightStyle: 'callout' as const };
+	const first = await syncHighlights(items, vault, opts);
+	const path = 'Highlights/Pride and Prejudice.md';
+	const note = vault.files.get(path)!;
+	assert(note.includes('> [!quote]'), note);
+	assert(note.includes('> It is a truth'), note);
+	assert(note.startsWith('---\ntitle: "Pride and Prejudice"\nauthors: "Jane Austen"\n---'), 'default properties stay');
+	const again = await syncHighlights(items, vault, { ...opts, index: first.index });
+	eq(again.newHighlights, 0);
+	eq(vault.files.get(path), note, 're-import must not rewrite a callout note');
+	const extra = extraPride('She is tolerable; but not handsome enough to tempt me.', 150);
+	const third = await syncHighlights([...items, ...extra], vault, { ...opts, index: again.index });
+	eq(third.newHighlights, 1);
+	const after = vault.files.get(path)!;
+	assert(after.includes(note.trimEnd()), 'the first callouts stay byte for byte');
+	assert(after.includes('> She is tolerable'), after);
+	const line = third.firstNewLine[path];
+	assert(line != null && after.split('\n')[line].startsWith('> [!quote]'), `line ${line}`);
+}));
+
+jobs.push(test('Tags on new notes: empty keeps default bytes; tags are written once and not rewritten', async () => {
+	eq(parseNoteTags('').length, 0);
+	eq(parseNoteTags('  #highlights, kindle; highlights  ').join(','), 'highlights,kindle');
+	eq(parseNoteTags('bad tag!').join(','), 'bad,tag');
+	const items = dedupeHighlights(parseKindleClippings(fixture('clippings-en.txt')).highlights.filter((h) => h.kind !== 'bookmark')).highlights;
+	const plain = new MemoryVault();
+	await syncHighlights(items, plain, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {}, noteTags: [] });
+	eq(plain.files.get('Highlights/Pride and Prejudice.md'), PRIDE_NOTE);
+	const tagged = new MemoryVault();
+	const first = await syncHighlights(items, tagged, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {}, noteTags: parseNoteTags('highlights, kindle') });
+	const path = 'Highlights/Pride and Prejudice.md';
+	const note = tagged.files.get(path)!;
+	assert(note.startsWith('---\ntitle: "Pride and Prejudice"\nauthors: "Jane Austen"\ntags:\n  - highlights\n  - kindle\n---\n'), note);
+	eq(previewFrontmatter(DEFAULT_FRONTMATTER_TEMPLATE, ['highlights']), '---\ntitle: "Pride and Prejudice"\nauthors: "Jane Austen"\ntags:\n  - highlights\n---');
+	const custom = applyRegion(null, 'Pride and Prejudice', 'Jane Austen', items.filter((h) => h.title === 'Pride and Prejudice'), {
+		frontmatterTemplate: '---\ntitle: "{{title}}"\n---',
+		noteTags: ['highlights'],
+	}).content;
+	assert(!custom.includes('tags:'), 'a custom properties template is not given extra tags');
+	tagged.files.set(path, note.replace('tags:\n  - highlights\n  - kindle\n', 'tags:\n  - mine\n'));
+	await syncHighlights(items, tagged, { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: first.index, noteTags: ['highlights', 'kindle'] });
+	assert(tagged.files.get(path)!.includes('  - mine'), 'user tags stay');
+	assert(!tagged.files.get(path)!.includes('  - kindle'), 'existing notes are not rewritten');
+}));
+
+jobs.push(test('Import preview is a dry run: same counts as the later import, and nothing is written', async () => {
+	const parsed = parseKindleClippings(fixture('clippings-en.txt'));
+	const deduped = dedupeHighlights(parsed.highlights);
+	const vault = new MemoryVault();
+	const opts = { folder: 'Highlights', fileNameTemplate: '{{title}}', skipBookmarks: true, index: {} };
+	const preview = await previewHighlights(deduped.highlights, vault, opts);
+	eq(vault.files.size, 0, 'preview must not write a note');
+	eq(vault.folders.size, 0, 'preview must not create the folder');
+	eq(preview.createdNotes, 2);
+	assert(preview.newHighlights >= 2, `newHighlights ${preview.newHighlights}`);
+	eq(preview.books.length, 2);
+	assert(preview.books.every((book) => book.created && book.added === book.added), 'each book is new');
+	const written = await syncHighlights(deduped.highlights, vault, opts);
+	eq(written.newHighlights, preview.newHighlights);
+	eq(written.createdNotes, preview.createdNotes);
+	eq(written.alreadyInNotes, preview.alreadyInNotes);
+	eq(written.books.map((b) => b.path).join('|'), preview.books.map((b) => b.path).join('|'));
+	const again = await previewHighlights(deduped.highlights, vault, { ...opts, index: written.index });
+	eq(again.newHighlights, 0);
+	eq(again.unchangedNotes, 2);
+	eq(vault.files.get('Highlights/Pride and Prejudice.md'), PRIDE_NOTE, 'a second preview does not change the note');
+	const extra = extraPride('I am all astonishment.', 8);
+	const later = await previewHighlights([...deduped.highlights, ...extra], vault, { ...opts, index: written.index });
+	eq(later.newHighlights, 1);
+	eq(later.updatedNotes, 1);
+	eq(vault.files.size, 2, 'preview of a later highlight still writes nothing');
+}));
+
+jobs.push(test('Import preview copy: headline, skipped counts, per-book lines, locked Pro list', () => {
+	const books = [
+		{ key: 'a', title: 'Pride and Prejudice', authors: 'Jane Austen', path: 'Highlights/Pride and Prejudice.md', created: true, changed: true, added: 2, already: 0, collided: false },
+		{ key: 'b', title: "Alice's Adventures in Wonderland", authors: 'Lewis Carroll', path: "Highlights/Alice's Adventures in Wonderland.md", created: false, changed: true, added: 1, already: 3, collided: false },
+	];
+	const input = { name: 'My Clippings.txt', formatLabel: 'Kindle clippings', books, newHighlights: 3, alreadyInNotes: 3, duplicates: 2, bookmarks: 1, unreadable: 0 };
+	eq(importPreviewHeadline(input), 'Kindle clippings · “My Clippings.txt”: 3 new highlights in 2 books (1 new note, 1 note to update).');
+	eq(importPreviewDetails(input).join('\n'), 'Skipped 3 already in your notes, 2 duplicates and 1 bookmark.');
+	eq(importPreviewBookLine(books[0]), 'Pride and Prejudice — Jane Austen: 2 new highlights (new note)');
+	eq(importPreviewBookLine(books[1]), "Alice's Adventures in Wonderland — Lewis Carroll: 1 new highlight, 3 already in the note");
+	eq(importPreviewHeadline({ ...input, newHighlights: 0, books: books.map((b) => ({ ...b, added: 0, created: false, changed: false })) }),
+		'No new highlights in “My Clippings.txt”. Both books are already up to date.');
+	eq(importResultHeadline(1), '1 note from this import');
+	eq(importResultHeadline(3), '3 notes from this import');
+
+	const parsed = parseKoreaderJson(fixture('koreader-multi.json')).highlights;
+	const exported = booksInExport(parsed, true);
+	assert(exported.length >= 1, 'koreader fixture has books');
+	const locked = lockedProPreview('KOReader', 'export.json', exported, true);
+	assert(locked.headline.includes('KOReader · “export.json”'), locked.headline);
+	assert(locked.headline.includes('highlight'), locked.headline);
+	eq(locked.books.length, exported.length);
+	assert(locked.footer.includes('US$12 once'), locked.footer);
+	assert(locked.footer.includes('Kindle imports are free'), locked.footer);
+	const closed = lockedProPreview('Kobo', 'KoboReader.sqlite', [{ title: 'X', authors: '', bookKey: 'x', highlights: 1 }], false);
+	assert(closed.footer.includes('not on sale yet'), closed.footer);
+	eq(closed.books[0], 'X: 1 highlight');
+}));
+
+jobs.push(test('Preview and last-import commands are wired; Kindle stays free and desktop-only stays off', () => {
+	const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
+	assert(mainSrc.includes('previewHighlights('), 'import runs a dry-run preview');
+	assert(mainSrc.includes('previewBeforeImport'), 'preview can be turned off');
+	assert(mainSrc.includes('open-last-import-notes'), 'last import notes can be reopened');
+	assert(mainSrc.includes('showLockedProPreview'), 'a Pro-format file is previewed before the Pro prompt');
+	assert(!mainSrc.includes('showProImportNotice'), 'the old Pro-format notice is replaced by the preview');
+	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string };
+	eq(manifest.isDesktopOnly, false);
+	eq(manifest.version, '0.4.0');
+	assert(!isProFormat(parseImport(fixture('clippings-en.txt'), 'My Clippings.txt').format));
 }));
 
 void (async () => {

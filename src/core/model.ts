@@ -68,8 +68,25 @@ export interface SyncOptions {
 	frontmatterTemplate?: string;
 	/** Blank or the default string keeps the built-in highlight layout. */
 	highlightTemplate?: string;
+	/** Used only while the highlight template is the default. `callout` writes an Obsidian quote callout. */
+	highlightStyle?: 'blockquote' | 'callout';
+	/** Tags written on a new note that still uses the default properties. Existing notes are not rewritten. */
+	noteTags?: string[];
 	skipBookmarks: boolean;
 	index: BookIndex;
+}
+
+/** One book in a dry-run or a finished import. */
+export interface BookSyncLine {
+	key: string;
+	title: string;
+	authors: string;
+	path: string;
+	created: boolean;
+	changed: boolean;
+	added: number;
+	already: number;
+	collided: boolean;
 }
 
 export interface SyncReport {
@@ -91,5 +108,7 @@ export interface SyncReport {
 	firstNewLine: Record<string, number>;
 	/** Books saved under a different file name so they would not share a file with another book. */
 	collidedNotes: number;
+	/** Per-book outcome, in import order. */
+	books: BookSyncLine[];
 	index: BookIndex;
 }

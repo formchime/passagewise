@@ -52,6 +52,26 @@
 .passagewise-suggestion-note { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-top: 2px; }
 .passagewise-file-input { display: none; }
 
+.passagewise-preview { display: flex; flex-direction: column; gap: var(--size-4-2); }
+.passagewise-preview-headline { margin: 0; font-weight: var(--font-semibold); }
+.passagewise-preview-detail, .passagewise-preview-footer { margin: 0; color: var(--text-muted); }
+.passagewise-preview-books { margin: 0; padding-left: 1.2em; max-height: 16em; overflow: auto; }
+.passagewise-preview-books li { margin: 0.2em 0; }
+.passagewise-preview-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--size-4-2); margin-top: var(--size-4-2); }
+.passagewise-preview-open {
+	display: block;
+	width: 100%;
+	padding: 0;
+	border: none;
+	background: none;
+	box-shadow: none;
+	color: var(--text-accent);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.theme-light .passagewise-preview-open { color: color-mix(in srgb, var(--text-accent) 65%, var(--text-normal)); }
+
 /* Quiet text control on the Pro-import notice. It only opens settings. */
 .notice button.pw-open-pro {
 	display: block;

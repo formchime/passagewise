@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Import preview: after a file is chosen, Passagewise shows the detected format, each book, and new versus already-imported highlights. Nothing is written until Import. The preview can be turned off in settings.
+- On the free version, a Kobo, KOReader or Moon+ Reader file shows the same kind of preview, with each book and its highlight count, before Pro settings. Nothing is written.
+- Highlight style: Blockquote (the original layout) or an Obsidian quote callout for new highlights. Existing highlights are not rewritten. A custom Pro highlight template overrides the style.
+- Optional tags on new notes. Existing notes are not rewritten.
+- After an import that changes several notes, a list opens so any of those notes can be opened. **Open notes from the last import** is in the command palette for the rest of the session.
+
 ## 0.3.3
 
 - License activation and validation requests now send the `Polar-Version: 2026-10` header, so they keep using the current Polar API version after Polar switches unversioned requests to 2027-01 on January 11, 2027. No change to license behavior.

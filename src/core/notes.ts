@@ -1,4 +1,4 @@
-import { BookIndex, Highlight, SyncOptions, SyncReport, VaultLike } from './model';
+import { BookIndex, BookSyncLine, Highlight, SyncOptions, SyncReport, VaultLike } from './model';
 import { fingerprint, normalizeText, sanitizeFileName } from './text';
 import {
 	DEFAULT_FILE_NAME_TEMPLATE,
@@ -8,6 +8,7 @@ import {
 	renderCustomFrontmatter,
 	renderHighlightTemplate,
 } from './templates';
+import { HighlightStyle, normalizeHighlightStyle } from './importPreview';
 
 /**
  * Note layout (one note per book):
@@ -81,9 +82,38 @@ export function renderItem(item: Highlight): string {
 	return parts.join('\n\n');
 }
 
+function calloutLine(line: string): string {
+	return line ? `> ${line}` : '>';
+}
+
+/**
+ * Obsidian quote callout. The block id stays on the last line so re-import still recognises the highlight.
+ * Used only when the highlight template is the default and the style setting is Callout.
+ */
+export function renderCallout(item: Highlight): string {
+	const lines: string[] = ['> [!quote]'];
+	if (item.text) {
+		for (const line of item.text.split('\n')) lines.push(calloutLine(line));
+	}
+	if (item.note) {
+		if (item.text) lines.push('>');
+		for (const line of item.note.split('\n').map(escapeNoteLine)) lines.push(calloutLine(line));
+	}
+	const meta = formatMeta(item);
+	if (meta) {
+		if (item.text || item.note) lines.push('>');
+		lines.push(calloutLine(meta));
+	}
+	if (!item.text && !item.note && !meta) lines.push('> (bookmark)');
+	lines[lines.length - 1] += ` ${blockId(item.id)}`;
+	return lines.join('\n');
+}
+
 /** Built-in layout when the template is blank or still the default. Anything else is filled in, then the block id is forced onto the last line. */
-export function renderHighlight(template: string | undefined, item: Highlight): string {
-	if (isDefaultHighlightTemplate(template)) return renderItem(item);
+export function renderHighlight(template: string | undefined, item: Highlight, style?: HighlightStyle): string {
+	if (isDefaultHighlightTemplate(template)) {
+		return normalizeHighlightStyle(style) === 'callout' ? renderCallout(item) : renderItem(item);
+	}
 	return ensureBlockId(renderHighlightTemplate(template || '', highlightVars(item), escapeNoteLine), blockId(item.id));
 }
 
@@ -208,23 +238,27 @@ function highlightsHeadingEnd(lines: string[]): number {
 	return end;
 }
 
-function builtinFrontmatter(title: string, authors: string): string {
+function builtinFrontmatter(title: string, authors: string, tags: readonly string[] = []): string {
 	// No empty `authors` property: Obsidian would show an empty row (e.g. sideloaded Kobo books without metadata).
 	const authorLine = authors.trim() ? `authors: ${yamlQuote(authors)}\n` : '';
-	return `---\ntitle: ${yamlQuote(title)}\n${authorLine}---`;
+	const tagBlock = tags.length ? `tags:\n${tags.map((tag) => `  - ${tag}`).join('\n')}\n` : '';
+	return `---\ntitle: ${yamlQuote(title)}\n${authorLine}${tagBlock}---`;
 }
 
-export function defaultNoteBody(title: string, authors: string, items: string): string {
-	return `${builtinFrontmatter(title, authors)}\n\n## Highlights\n\n${items}\n`;
+export function defaultNoteBody(title: string, authors: string, items: string, tags: readonly string[] = []): string {
+	return `${builtinFrontmatter(title, authors, tags)}\n\n## Highlights\n\n${items}\n`;
 }
 
 export interface NoteTemplates {
 	frontmatterTemplate?: string;
 	highlightTemplate?: string;
+	highlightStyle?: HighlightStyle;
+	noteTags?: string[];
 }
 
-function composeNewNote(title: string, authors: string, items: string, frontmatterTemplate: string | undefined): string {
-	if (isDefaultFrontmatterTemplate(frontmatterTemplate)) return defaultNoteBody(title, authors, items);
+function composeNewNote(title: string, authors: string, items: string, templates: NoteTemplates | undefined): string {
+	const frontmatterTemplate = templates?.frontmatterTemplate;
+	if (isDefaultFrontmatterTemplate(frontmatterTemplate)) return defaultNoteBody(title, authors, items, templates?.noteTags ?? []);
 	const fm = renderCustomFrontmatter(frontmatterTemplate || '', title, authors).trimEnd();
 	const prefix = /^#{1,6}[ \t]+Highlights[ \t]*$/m.test(fm) ? `${fm}\n\n` : `${fm}\n\n## Highlights\n\n`;
 	return `${prefix}${items}\n`;
@@ -277,9 +311,9 @@ function dedupeById(items: Highlight[]): Highlight[] {
 
 export function applyRegion(existing: string | null, title: string, authors: string, incoming: Highlight[], templates?: NoteTemplates): Applied {
 	const { fresh, kept } = newItemsFor(existing, incoming);
-	const rendered = fresh.map((item) => renderHighlight(templates?.highlightTemplate, item)).join('\n\n');
+	const rendered = fresh.map((item) => renderHighlight(templates?.highlightTemplate, item, templates?.highlightStyle)).join('\n\n');
 	if (!existing) {
-		return { content: composeNewNote(title, authors, rendered, templates?.frontmatterTemplate), added: fresh.length, kept: 0, created: true, changed: true };
+		return { content: composeNewNote(title, authors, rendered, templates), added: fresh.length, kept: 0, created: true, changed: true };
 	}
 	if (!fresh.length) return { content: existing, added: 0, kept, created: false, changed: false };
 
@@ -317,6 +351,24 @@ export async function syncHighlights(
 	vault: VaultLike,
 	options: SyncOptions,
 ): Promise<SyncReport> {
+	return runSync(highlights, vault, options, true);
+}
+
+/** Same plan as `syncHighlights`, without creating a folder or writing a note. */
+export async function previewHighlights(
+	highlights: Highlight[],
+	vault: VaultLike,
+	options: SyncOptions,
+): Promise<SyncReport> {
+	return runSync(highlights, vault, options, false);
+}
+
+async function runSync(
+	highlights: Highlight[],
+	vault: VaultLike,
+	options: SyncOptions,
+	write: boolean,
+): Promise<SyncReport> {
 	const usable = options.skipBookmarks ? highlights.filter((h) => h.kind !== 'bookmark') : highlights.slice();
 	const skippedBookmarks = highlights.length - usable.length;
 	const byBook = new Map<string, Highlight[]>();
@@ -330,15 +382,23 @@ export async function syncHighlights(
 	const paths: string[] = [];
 	const changedPaths: string[] = [];
 	const firstNewLine: Record<string, number> = {};
+	const books: BookSyncLine[] = [];
 	let createdNotes = 0;
 	let updatedNotes = 0;
 	let unchangedNotes = 0;
 	let newHighlights = 0;
 	let alreadyInNotes = 0;
 	let collidedNotes = 0;
-	if (options.folder && vault.createFolder && byBook.size) {
+	if (write && options.folder && vault.createFolder && byBook.size) {
 		try { await vault.createFolder(options.folder); } catch { /* folder may already exist */ }
 	}
+
+	const templates: NoteTemplates = {
+		frontmatterTemplate: options.frontmatterTemplate,
+		highlightTemplate: options.highlightTemplate,
+		highlightStyle: options.highlightStyle,
+		noteTags: options.noteTags,
+	};
 
 	for (const [key, items] of byBook) {
 		const title = items[0].title;
@@ -347,12 +407,11 @@ export async function syncHighlights(
 		if (chosen.collided) collidedNotes += 1;
 		const path = chosen.path;
 		const existing = (await vault.exists(path)) ? await vault.read(path) : null;
-		const applied = applyRegion(existing, title, authors, items, {
-			frontmatterTemplate: options.frontmatterTemplate,
-			highlightTemplate: options.highlightTemplate,
-		});
-		if (applied.changed) {
+		const applied = applyRegion(existing, title, authors, items, templates);
+		if (write && applied.changed) {
 			await vault.write(path, applied.content);
+		}
+		if (applied.changed) {
 			changedPaths.push(path);
 			if (applied.firstNewLine != null) firstNewLine[path] = applied.firstNewLine;
 		}
@@ -363,6 +422,17 @@ export async function syncHighlights(
 		else unchangedNotes += 1;
 		newHighlights += applied.added;
 		alreadyInNotes += items.length - applied.added;
+		books.push({
+			key,
+			title,
+			authors,
+			path,
+			created: applied.created,
+			changed: applied.changed,
+			added: applied.added,
+			already: items.length - applied.added,
+			collided: chosen.collided,
+		});
 	}
 
 	return {
@@ -379,6 +449,7 @@ export async function syncHighlights(
 		paths,
 		changedPaths,
 		firstNewLine,
+		books,
 		index,
 	};
 }
@@ -404,12 +475,12 @@ const PREVIEW_ITEM: Highlight = {
 	source: 'kindle-clippings',
 };
 
-export function previewHighlight(template: string): string {
-	return renderHighlight(template, PREVIEW_ITEM);
+export function previewHighlight(template: string, style?: HighlightStyle): string {
+	return renderHighlight(template, PREVIEW_ITEM, style);
 }
 
-export function previewFrontmatter(template: string): string {
-	if (isDefaultFrontmatterTemplate(template)) return builtinFrontmatter(PREVIEW_TITLE, PREVIEW_AUTHORS);
+export function previewFrontmatter(template: string, tags: readonly string[] = []): string {
+	if (isDefaultFrontmatterTemplate(template)) return builtinFrontmatter(PREVIEW_TITLE, PREVIEW_AUTHORS, tags);
 	return renderCustomFrontmatter(template, PREVIEW_TITLE, PREVIEW_AUTHORS);
 }
 
