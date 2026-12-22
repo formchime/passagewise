@@ -19,8 +19,8 @@ import { PAID_HINT_CLASS, buildConsentBlock, linkBundleMention, showPaidGuidance
 import { GET_PRO_DESCRIPTION, PaidGuidanceSession, ProOfferState, proOfferVisible, revealPaidGuidance } from './license/proOffer';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
-import { TEMPLATE_OFFER_FEATURE, renderTemplateOffer, templateOfferText } from './proMoments';
-import { OPEN_PRO_SETTINGS_LABEL, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, proConsentIsShown, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
+import { DONT_SHOW_AGAIN_LABEL, TEMPLATE_OFFER_FEATURE, proPromptVisible, renderCrossPluginLine, renderTemplateOffer, templateOfferText } from './proMoments';
+import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
 
 interface Settings {
 	folder: string;
@@ -37,6 +37,8 @@ interface Settings {
 	noteTags: string;
 	/** The template line under a free import summary was turned off with "Don't show again". */
 	templateOfferDismissed: boolean;
+	/** The Pro-format preview prompt was turned off with "Don't show again". */
+	proFormatOfferDismissed: boolean;
 	license: LicenseCache;
 	index: BookIndex;
 }
@@ -52,6 +54,7 @@ const DEFAULTS: Settings = {
 	highlightStyle: 'blockquote',
 	noteTags: '',
 	templateOfferDismissed: false,
+	proFormatOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 	index: {},
 };
@@ -145,7 +148,7 @@ class ImportPickerModal extends FuzzySuggestModal<PickItem> {
 	onChooseItem(item: PickItem): void { this.onChoose(item); }
 }
 
-type PreviewChoice = 'import' | 'cancel' | 'pro';
+type PreviewChoice = 'import' | 'cancel' | 'pro' | 'dismiss';
 
 interface PreviewModalSpec {
 	title: string;
@@ -155,6 +158,8 @@ interface PreviewModalSpec {
 	footer: string;
 	confirmLabel: string | null;
 	proLabel: string | null;
+	dismissLabel: string | null;
+	showCrossPlugin: boolean;
 }
 
 class ImportPreviewModal extends Modal {
@@ -173,9 +178,14 @@ class ImportPreviewModal extends Modal {
 			for (const row of spec.books) list.createEl('li', { text: row });
 		}
 		if (spec.footer) this.contentEl.createEl('p', { cls: 'passagewise-preview-footer', text: spec.footer });
+		if (spec.showCrossPlugin) renderCrossPluginLine(this.contentEl);
 		const actions = this.contentEl.createDiv({ cls: 'passagewise-preview-actions' });
 		actions.createEl('button', { text: spec.confirmLabel ? 'Cancel' : 'Close', attr: { type: 'button' } })
 			.addEventListener('click', () => this.finish('cancel'));
+		if (spec.dismissLabel) {
+			actions.createEl('button', { text: spec.dismissLabel, attr: { type: 'button' } })
+				.addEventListener('click', () => this.finish('dismiss'));
+		}
 		if (spec.proLabel) {
 			actions.createEl('button', { cls: 'mod-cta', text: spec.proLabel, attr: { type: 'button' } })
 				.addEventListener('click', () => this.finish('pro'));
@@ -486,6 +496,8 @@ export default class PassagewisePlugin extends Plugin {
 				footer: preview.newHighlights ? 'Nothing is written until you press Import. Existing text in a note is never rewritten.' : '',
 				confirmLabel: preview.newHighlights ? 'Import' : null,
 				proLabel: null,
+				dismissLabel: null,
+				showCrossPlugin: false,
 			});
 			if (choice !== 'import') return;
 		}
@@ -547,8 +559,18 @@ export default class PassagewisePlugin extends Plugin {
 
 	/** Free version: list the books in a Pro-format file, then offer Pro settings. Nothing is written. */
 	private async showLockedProPreview(name: string, format: DetectedFormat, highlights: readonly Highlight[]): Promise<void> {
+		const label = formatLabel(format);
+		if (!proPromptVisible({
+			isPro: this.isPro(),
+			dismissed: this.settings.proFormatOfferDismissed,
+			shownThisSession: this.proNoticesSeen.has(PRO_IMPORT_FEATURE),
+		})) {
+			new Notice(proImportNoticeText(label, CHECKOUT_READY), 10000);
+			return;
+		}
+		this.proNoticesSeen.add(PRO_IMPORT_FEATURE);
 		const books = booksInExport(highlights, this.settings.skipBookmarks);
-		const preview = lockedProPreview(formatLabel(format), name, books, CHECKOUT_READY);
+		const preview = lockedProPreview(label, name, books, CHECKOUT_READY);
 		const choice = await askPreview(this.app, {
 			title: 'Import preview',
 			headline: preview.headline,
@@ -557,7 +579,14 @@ export default class PassagewisePlugin extends Plugin {
 			footer: preview.footer,
 			confirmLabel: null,
 			proLabel: CHECKOUT_READY ? OPEN_PRO_SETTINGS_LABEL : null,
+			dismissLabel: DONT_SHOW_AGAIN_LABEL,
+			showCrossPlugin: !this.isPro(),
 		});
+		if (choice === 'dismiss') {
+			this.settings.proFormatOfferDismissed = true;
+			await this.saveSettings();
+			return;
+		}
 		if (choice === 'pro') this.openProSettings();
 	}
 
@@ -570,6 +599,8 @@ export default class PassagewisePlugin extends Plugin {
 			highlightStyle: normalizeHighlightStyle(raw.highlightStyle),
 			noteTags: typeof raw.noteTags === 'string' ? raw.noteTags : '',
 			previewBeforeImport: raw.previewBeforeImport !== false,
+			templateOfferDismissed: raw.templateOfferDismissed === true,
+			proFormatOfferDismissed: raw.proFormatOfferDismissed === true,
 			license: { ...EMPTY_LICENSE, ...(raw.license ?? {}) },
 			index: raw.index || {},
 		};
