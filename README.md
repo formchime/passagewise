@@ -2,6 +2,9 @@
 
 An Obsidian plugin that imports ebook highlights into one note per book. Re-importing adds only new highlights and never rewrites text that is already in the note, including anything you wrote yourself.
 
+![Passagewise before and after](https://formchime.com/assets/obsidian-gifs/passagewise-before-after.gif)
+*Before → after: a long plain-text Kindle My Clippings.txt export becomes one note per book in Obsidian, with each highlight formatted as a quote.*
+
 ![Passagewise import picker with Choose a file on this device and Kindle My Clippings.txt](docs/picker.png)
 
 ![Pride and Prejudice book note after re-import, with earlier highlights kept and a My summary section left in place](docs/book-note-after-reimport.png)
