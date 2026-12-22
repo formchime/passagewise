@@ -1661,7 +1661,7 @@ jobs.push(test('README screenshots sit after the first paragraph, and LICENSE co
 	const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
 	const first = 'An Obsidian plugin that imports ebook highlights into one note per book. Re-importing adds only new highlights and never rewrites text that is already in the note, including anything you wrote yourself.';
 	const after = readme.slice(readme.indexOf(first) + first.length);
-	assert(after.startsWith('\n\n![Passagewise import picker'), after.slice(0, 80));
+	assert(after.startsWith('\n\n![Passagewise before and after](https://formchime.com/assets/obsidian-gifs/passagewise-before-after.gif)\n*Before → after: a long plain-text Kindle My Clippings.txt export becomes one note per book in Obsidian, with each highlight formatted as a quote.*\n\n![Passagewise import picker'), after.slice(0, 280));
 	assert(readme.includes('](docs/picker.png)'), 'picker screenshot uses a relative path');
 	assert(readme.includes('](docs/book-note-after-reimport.png)'), 'book-note screenshot uses a relative path');
 	assert(!readme.includes('Smallbench Labs'), 'README brand text is FormChime');
