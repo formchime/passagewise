@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- README screenshots of the import picker and a book note after re-import.
+- Plugin author is FormChime.
+- Free-version Pro prompts for Pro-format files and custom templates each respect Don't show again, show at most once per session, and never appear when Pro is on. One plain-text line under the prompt mentions Importwise and Binderwise. Nothing is sent anywhere.
+
 ## 0.4.0
 
 - Import preview: after a file is chosen, Passagewise shows the detected format, each book, and new versus already-imported highlights. Nothing is written until Import. The preview can be turned off in settings.

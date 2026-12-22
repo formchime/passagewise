@@ -2,6 +2,10 @@
 
 An Obsidian plugin that imports ebook highlights into one note per book. Re-importing adds only new highlights and never rewrites text that is already in the note, including anything you wrote yourself.
 
+![Passagewise import picker with Choose a file on this device and Kindle My Clippings.txt](docs/picker.png)
+
+![Pride and Prejudice book note after re-import, with earlier highlights kept and a My summary section left in place](docs/book-note-after-reimport.png)
+
 Compatible with Kindle, Kobo, KOReader, and Moon+ Reader export files. Passagewise is not created or endorsed by Amazon, Rakuten Kobo, the KOReader project, or Moon+ Reader.
 
 Passagewise Pro (Kobo, KOReader, and Moon+ Reader imports) is a one-time purchase of US$12 through Polar. Kindle imports are free. Not sold in Japan. [Terms](https://formchime.com/passagewise/terms) · [Privacy](https://formchime.com/passagewise/privacy)
@@ -100,7 +104,7 @@ Templates are saved in this plugin's settings on the device. They are not sent a
 
 The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
-On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Nothing is sent anywhere.
+On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. That preview is a Pro prompt: it appears at most once per session, never when Pro is on, and **Don't show again** turns it off for good. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Directly below either prompt, one plain-text line may mention Importwise and Binderwise. Nothing is sent anywhere.
 
 ## Known limits
 

@@ -92,3 +92,8 @@
 .notice .pw-template-offer { margin-top: var(--size-4-2); padding-top: var(--size-4-2); border-top: 1px solid var(--background-modifier-border); }
 .notice .pw-template-offer-text { font-size: var(--font-ui-smaller); }
 .notice .pw-template-offer-actions { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-top: var(--size-4-2); }
+
+/* 0.4.1: one static line under a free-version Pro prompt. In-app plugin links only. */
+.pw-cross-plugin { margin: var(--size-4-2) 0 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.pw-cross-plugin a { color: var(--text-accent); }
+.theme-light .pw-cross-plugin a { color: color-mix(in srgb, var(--text-accent) 65%, var(--text-normal)); }

@@ -1511,7 +1511,7 @@ jobs.push(test('README discloses the in-plugin bundle line and leaves Network us
 	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
 	const payEnd = readme.indexOf('\n## ', payAt + 1);
 	// 0.3.2: the free-version Pro moments are disclosed right after the bundle line.
-	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Nothing is sent anywhere.';
+	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. That preview is a Pro prompt: it appears at most once per session, never when Pro is on, and **Don\'t show again** turns it off for good. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Directly below either prompt, one plain-text line may mention Importwise and Binderwise. Nothing is sent anywhere.';
 	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}\n\n${moments}`);
 	eq(readme.split(disclosure).length, 2, 'the disclosure sentence appears once');
 }));
@@ -1646,10 +1646,32 @@ jobs.push(test('Preview and last-import commands are wired; Kindle stays free an
 	assert(mainSrc.includes('open-last-import-notes'), 'last import notes can be reopened');
 	assert(mainSrc.includes('showLockedProPreview'), 'a Pro-format file is previewed before the Pro prompt');
 	assert(!mainSrc.includes('showProImportNotice'), 'the old Pro-format notice is replaced by the preview');
-	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string };
+	assert(mainSrc.includes('proFormatOfferDismissed'), 'Pro-format prompt respects Don\'t show again');
+	assert(mainSrc.includes('PRO_IMPORT_FEATURE'), 'Pro-format prompt is once per session');
+	assert(mainSrc.includes('renderCrossPluginLine'), 'the locked preview can show the cross-plugin line');
+	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string; author: string; authorUrl: string };
 	eq(manifest.isDesktopOnly, false);
-	eq(manifest.version, '0.4.0');
+	eq(manifest.version, '0.4.1');
+	eq(manifest.author, 'FormChime');
+	eq(manifest.authorUrl, 'https://github.com/formchime');
 	assert(!isProFormat(parseImport(fixture('clippings-en.txt'), 'My Clippings.txt').format));
+}));
+
+jobs.push(test('README screenshots sit after the first paragraph, and LICENSE copyright is unchanged', () => {
+	const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
+	const first = 'An Obsidian plugin that imports ebook highlights into one note per book. Re-importing adds only new highlights and never rewrites text that is already in the note, including anything you wrote yourself.';
+	const after = readme.slice(readme.indexOf(first) + first.length);
+	assert(after.startsWith('\n\n![Passagewise import picker'), after.slice(0, 80));
+	assert(readme.includes('](docs/picker.png)'), 'picker screenshot uses a relative path');
+	assert(readme.includes('](docs/book-note-after-reimport.png)'), 'book-note screenshot uses a relative path');
+	assert(!readme.includes('Smallbench Labs'), 'README brand text is FormChime');
+	const license = readFileSync(join(process.cwd(), 'LICENSE'), 'utf8');
+	assert(license.includes('Copyright (c) 2026 Smallbench Labs'), 'LICENSE copyright holder is unchanged');
+	for (const name of ['docs/picker.png', 'docs/book-note-after-reimport.png']) {
+		const bytes = readFileSync(join(process.cwd(), name));
+		assert(bytes.length > 100, `${name} is non-empty`);
+		eq(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
+	}
 }));
 
 void (async () => {
