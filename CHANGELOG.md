@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Settings adds a More from FormChime section with plain links to Importwise, Binderwise, Sheetwise, Docxwise and Streakwise, plus the US$39 six-plugin bundle (Passagewise, Importwise, Binderwise, Sheetwise, Streakwise and Docxwise; US$39 once instead of US$76).
+- The Get Pro row and README describe the bundle as all six Pro licenses.
+- The plain-text line under free Pro prompts also mentions Sheetwise (Excel/CSV). Nothing is sent anywhere.
+
 ## 0.4.1
 
 - README screenshots of the import picker and a book note after re-import.

@@ -1,5 +1,5 @@
 // 0.3.2 Pro moments: Pro-format notice with counts, and the template line. No Obsidian, no network.
-import { BINDERWISE_PLUGIN_URL, CROSS_PLUGIN_TEXT, DONT_SHOW_AGAIN_LABEL, IMPORTWISE_PLUGIN_URL, SEE_PRO_LABEL, TemplateOfferInput, countImportable, proFormatNoticeText, proPromptVisible, renderCrossPluginLine, renderTemplateOffer, templateOfferText } from '../src/proMoments';
+import { SHEETWISE_PLUGIN_URL, BINDERWISE_PLUGIN_URL, CROSS_PLUGIN_TEXT, DONT_SHOW_AGAIN_LABEL, IMPORTWISE_PLUGIN_URL, SEE_PRO_LABEL, TemplateOfferInput, countImportable, proFormatNoticeText, proPromptVisible, renderCrossPluginLine, renderTemplateOffer, templateOfferText } from '../src/proMoments';
 import { proImportNoticeText } from '../src/proEntry';
 
 let fails = 0;
@@ -67,7 +67,7 @@ const offerLine = all(box).find((e) => e.cls === 'pw-cross-plugin');
 ok(!!offerLine, 'template prompt includes the cross-plugin line');
 ok(textOf(offerLine!) === CROSS_PLUGIN_TEXT, 'cross-plugin line is the one plain-text sentence');
 const offerLinks = all(offerLine!).filter((e) => e.tag === 'a');
-ok(offerLinks.length === 2 && offerLinks[0]?.attrs.href === IMPORTWISE_PLUGIN_URL && offerLinks[1]?.attrs.href === BINDERWISE_PLUGIN_URL, 'Importwise and Binderwise use in-app plugin links');
+ok(offerLinks.length === 3 && offerLinks[0]?.attrs.href === IMPORTWISE_PLUGIN_URL && offerLinks[1]?.attrs.href === BINDERWISE_PLUGIN_URL && offerLinks[2]?.attrs.href === SHEETWISE_PLUGIN_URL, 'Importwise, Binderwise and Sheetwise use in-app plugin links');
 ok(CROSS_PLUGIN_TEXT.split('\n').length === 1, 'cross-plugin copy is one line');
 
 const lone = new El();

@@ -5,10 +5,10 @@ import { BuyState } from './buyGate';
  * Nothing in this file is loaded from the network.
  */
 
-/** Four-plugin bundle page. Opened with the same new-window link as Terms and Privacy. */
+/** Six-plugin bundle page. Opened with the same new-window link as Terms and Privacy. */
 export const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 
-export const BUNDLE_MENTION = 'Using more than one FormChime plugin? All four Pro licenses are US$39 once instead of US$55.';
+export const BUNDLE_MENTION = 'Using more than one FormChime plugin? All six Pro licenses are US$39 once instead of US$76.';
 
 const GET_PRO_LEAD = 'Kobo and KOReader imports. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.';
 

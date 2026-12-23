@@ -672,6 +672,24 @@ function attachTemplate(st: Setting, opts: {
 	draw(opts.value);
 }
 
+/** Other FormChime plugins, shown as plain links in settings (static, no network). */
+const MORE_PLUGINS = [
+	{ id: 'importwise', name: 'Importwise', desc: 'Import Word .docx files as clean Markdown notes.' },
+	{ id: 'binderwise', name: 'Binderwise', desc: 'Import Scrivener projects as folders and notes in binder order.' },
+	{ id: 'sheetwise', name: 'Sheetwise', desc: 'Import Excel and CSV files as Markdown tables or notes with properties.' },
+	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
+	{ id: 'streakwise', name: 'Streakwise', desc: 'A habit heatmap and streak tracker for your daily notes.' },
+];
+
+/** US$39 six-plugin bundle page. Static link to formchime.com, opened in a new window like the Terms link; nothing is fetched. */
+export const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
+export const BUNDLE_ROW_NAME = 'Obsidian Pro Bundle: 6 plugins, US$39';
+export const BUNDLE_ROW_DESC = 'One purchase unlocks Pro in all six FormChime plugins: Passagewise, Importwise, Binderwise, Sheetwise, Streakwise and Docxwise. US$39 once instead of US$76 bought separately. Polar sends one license key per plugin.';
+function bundleRow(): Row {
+	return { name: BUNDLE_ROW_NAME, desc: BUNDLE_ROW_DESC,
+		build: (st: Setting) => st.addButton((b) => b.setButtonText('See the bundle').onClick(() => { window.open(BUNDLE_URL); })) };
+}
+
 /** One settings row. The same rows feed getSettingDefinitions() (Obsidian 1.13+) and display() (older). */
 interface Row { name: string; desc?: string; visible?: () => boolean; build?: (st: Setting) => unknown }
 interface Section { heading?: string; rows: Row[] }
@@ -869,7 +887,12 @@ class PassagewiseSettingTab extends PluginSettingTab {
 					commit: async (value) => { s.highlightTemplate = value; await save(); },
 				}) },
 		];
-		return [{ rows: general }, { heading: 'Templates', rows: templates }, { heading: 'Pro', rows: this.proRows() }];
+		const more: Row[] = MORE_PLUGINS.map((p) => ({
+			name: p.name, desc: p.desc,
+			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open(`obsidian://show-plugin?id=${p.id}`); })),
+		}));
+		more.push(bundleRow());
+		return [{ rows: general }, { heading: 'Templates', rows: templates }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from FormChime', rows: more }];
 	}
 
 	private static fill(st: Setting, r: Row): void | (() => void) {

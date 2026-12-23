@@ -1386,7 +1386,8 @@ jobs.push(test('Get Pro row: bundle line only when Pro is off and the region all
 	const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
 	assert(mainSrc.includes('desc: GET_PRO_DESCRIPTION'), 'the buy row description is the shared string');
 	assert(mainSrc.includes("proOfferVisible('buy'"), 'buy row visibility uses the shared gate');
-	assert(!mainSrc.includes('US$39'), 'the price string stays in the shared copy, not a second copy');
+	assert(!mainSrc.includes('All six Pro licenses are'), 'the Get Pro bundle sentence stays in the shared copy, not a second copy');
+	assert(mainSrc.includes("heading: 'More from FormChime'") && mainSrc.includes('BUNDLE_ROW_NAME'), 'settings has a More from FormChime section with the bundle row');
 	assert(!mainSrc.includes('successUrl'), 'no custom success page');
 	const calls = (src: string, re: RegExp) => (src.match(re) ?? []).length;
 	let requestCalls = 0;
@@ -1411,11 +1412,11 @@ jobs.push(test('Get Pro row: bundle line only when Pro is off and the region all
 		}
 	}
 	eq(requestCalls, 3, 'region and license HTTP calls are unchanged');
-	eq(opens, 1, 'checkout, terms, privacy, and the bundle link share one window.open');
+	eq(opens, 3, 'checkout, terms, privacy, and the bundle link share one window.open; the More from FormChime rows add one plugin-link open and one bundle-row open');
 	eq(fetches, 0);
 	const bundleFiles = files.filter((file) => readFileSync(file, 'utf8').includes('obsidian-bundle'));
-	eq(bundleFiles.length, 1);
-	assert(bundleFiles[0].endsWith('proOffer.ts'));
+	eq(bundleFiles.length, 2);
+	assert(bundleFiles.some((f) => f.endsWith('proOffer.ts')) && bundleFiles.some((f) => f.endsWith('main.ts')));
 }));
 
 jobs.push(test('Paid guidance shows only after checkout opens, and the bundle link matches the consent links', () => {
@@ -1506,12 +1507,12 @@ jobs.push(test('README discloses the in-plugin bundle line and leaves Network us
 	assert(network.includes('No telemetry, analytics or ads.'), network);
 	assert(!network.includes('obsidian-bundle'), 'the bundle line is not a network-use change');
 	assert(!network.includes('US$39'), network);
-	const disclosure = 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.';
+	const disclosure = 'The Pro settings row mentions the six-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.';
 	const payAt = readme.indexOf('## Payment disclosure\n');
 	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
 	const payEnd = readme.indexOf('\n## ', payAt + 1);
 	// 0.3.2: the free-version Pro moments are disclosed right after the bundle line.
-	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. That preview is a Pro prompt: it appears at most once per session, never when Pro is on, and **Don\'t show again** turns it off for good. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Directly below either prompt, one plain-text line may mention Importwise and Binderwise. Nothing is sent anywhere.';
+	const moments = 'On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. That preview is a Pro prompt: it appears at most once per session, never when Pro is on, and **Don\'t show again** turns it off for good. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don\'t show again** turns the line off for good. Directly below either prompt, one plain-text line may mention Importwise, Binderwise and Sheetwise. Nothing is sent anywhere.';
 	eq(readme.slice(payAt, payEnd).trim(), `## Payment disclosure\n\n${disclosure}\n\n${moments}`);
 	eq(readme.split(disclosure).length, 2, 'the disclosure sentence appears once');
 }));
@@ -1651,7 +1652,7 @@ jobs.push(test('Preview and last-import commands are wired; Kindle stays free an
 	assert(mainSrc.includes('renderCrossPluginLine'), 'the locked preview can show the cross-plugin line');
 	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string; author: string; authorUrl: string };
 	eq(manifest.isDesktopOnly, false);
-	eq(manifest.version, '0.4.1');
+	eq(manifest.version, '0.4.2');
 	eq(manifest.author, 'FormChime');
 	eq(manifest.authorUrl, 'https://github.com/formchime');
 	assert(!isProFormat(parseImport(fixture('clippings-en.txt'), 'My Clippings.txt').format));

@@ -9,7 +9,7 @@
  *    layout, so the summary notice says so once per session, with See Passagewise Pro and
  *    Don't show again (stored as templateOfferDismissed in data.json).
  *
- * Directly below either prompt, one static line may mention Importwise and Binderwise.
+ * Directly below either prompt, one static line may mention Importwise, Binderwise and Sheetwise.
  * The line is never shown to Pro users. Nothing is fetched or tracked.
  */
 
@@ -19,7 +19,8 @@ export const DONT_SHOW_AGAIN_LABEL = "Don't show again";
 
 export const IMPORTWISE_PLUGIN_URL = 'obsidian://show-plugin?id=importwise';
 export const BINDERWISE_PLUGIN_URL = 'obsidian://show-plugin?id=binderwise';
-export const CROSS_PLUGIN_TEXT = 'Moving other files? Importwise imports Word/Google Docs, Binderwise imports Scrivener projects.';
+export const SHEETWISE_PLUGIN_URL = 'obsidian://show-plugin?id=sheetwise';
+export const CROSS_PLUGIN_TEXT = 'Moving other files? Importwise imports Word/Google Docs, Binderwise imports Scrivener projects, Sheetwise imports Excel/CSV.';
 
 interface CountedHighlight { kind: string; bookKey: string }
 
@@ -76,7 +77,7 @@ interface OfferParent {
 }
 
 /**
- * One plain-text line under a Pro prompt. Importwise and Binderwise are in-app plugin links.
+ * One plain-text line under a Pro prompt. Importwise, Binderwise and Sheetwise are in-app plugin links.
  * No-op when the parent cannot host links.
  */
 export function renderCrossPluginLine<T extends OfferParent>(parent: T): T {
@@ -89,7 +90,9 @@ export function renderCrossPluginLine<T extends OfferParent>(parent: T): T {
 	line.createEl('a', { text: 'Importwise', attr: { href: IMPORTWISE_PLUGIN_URL } });
 	write(' imports Word/Google Docs, ');
 	line.createEl('a', { text: 'Binderwise', attr: { href: BINDERWISE_PLUGIN_URL } });
-	write(' imports Scrivener projects.');
+	write(' imports Scrivener projects, ');
+	line.createEl('a', { text: 'Sheetwise', attr: { href: SHEETWISE_PLUGIN_URL } });
+	write(' imports Excel/CSV.');
 	return line;
 }
 
