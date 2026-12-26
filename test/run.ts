@@ -1507,7 +1507,7 @@ jobs.push(test('README discloses the in-plugin bundle line and leaves Network us
 	assert(network.includes('No telemetry, analytics or ads.'), network);
 	assert(!network.includes('obsidian-bundle'), 'the bundle line is not a network-use change');
 	assert(!network.includes('US$39'), network);
-	const disclosure = 'The Pro settings row mentions the six-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.';
+	const disclosure = 'The Pro settings row offers the bundle as a clear alternative: Or choose the [Obsidian Pro Bundle](https://formchime.com/obsidian-bundle/) (6 plugins, US$39 once), which includes Passagewise Pro. It is plain text with a link to that page. Nothing is loaded from the internet.';
 	const payAt = readme.indexOf('## Payment disclosure\n');
 	assert(payAt > networkAt, 'disclosure sits with the other payment and network notes');
 	const payEnd = readme.indexOf('\n## ', payAt + 1);
@@ -1652,7 +1652,7 @@ jobs.push(test('Preview and last-import commands are wired; Kindle stays free an
 	assert(mainSrc.includes('renderCrossPluginLine'), 'the locked preview can show the cross-plugin line');
 	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string; author: string; authorUrl: string };
 	eq(manifest.isDesktopOnly, false);
-	eq(manifest.version, '0.4.2');
+	eq(manifest.version, '0.4.3');
 	eq(manifest.author, 'FormChime');
 	eq(manifest.authorUrl, 'https://github.com/formchime');
 	assert(!isProFormat(parseImport(fixture('clippings-en.txt'), 'My Clippings.txt').format));

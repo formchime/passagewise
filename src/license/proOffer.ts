@@ -8,7 +8,7 @@ import { BuyState } from './buyGate';
 /** Six-plugin bundle page. Opened with the same new-window link as Terms and Privacy. */
 export const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 
-export const BUNDLE_MENTION = 'Using more than one FormChime plugin? All six Pro licenses are US$39 once instead of US$76.';
+export const BUNDLE_MENTION = 'Or choose the Obsidian Pro Bundle (6 plugins, US$39 once), which includes Passagewise Pro.';
 
 const GET_PRO_LEAD = 'Kobo and KOReader imports. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.';
 

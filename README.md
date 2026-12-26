@@ -105,7 +105,7 @@ Templates are saved in this plugin's settings on the device. They are not sent a
 
 ## Payment disclosure
 
-The Pro settings row mentions the six-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
+The Pro settings row offers the bundle as a clear alternative: Or choose the [Obsidian Pro Bundle](https://formchime.com/obsidian-bundle/) (6 plugins, US$39 once), which includes Passagewise Pro. It is plain text with a link to that page. Nothing is loaded from the internet.
 
 On the free version, importing a Kobo, KOReader or Moon+ Reader file shows a preview of the books and highlight counts (counted on your device) and that the format is part of Pro. That preview is a Pro prompt: it appears at most once per session, never when Pro is on, and **Don't show again** turns it off for good. After a free Kindle import with custom templates saved, the summary may add one line, at most once per session, saying the notes used the default layout; **See Passagewise Pro** opens settings and **Don't show again** turns the line off for good. Directly below either prompt, one plain-text line may mention Importwise, Binderwise and Sheetwise. Nothing is sent anywhere.
 
@@ -139,6 +139,6 @@ Other plugins from FormChime, each with a free version:
 - [Sheetwise](https://formchime.com/sheetwise/): imports an Excel or CSV file as a Markdown table and exports a Markdown table to `.xlsx`. [Guide](https://formchime.com/excel-to-obsidian/)
 - [Mapwise](https://formchime.com/mapwise/): shows a note as a mind map built from its headings and lists. [Guide](https://formchime.com/obsidian-mind-map/)
 
-Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks all six Pro licenses (Passagewise, Importwise, Binderwise, Sheetwise, Streakwise and Docxwise) for US$39 once instead of US$76.
+Or choose the [Obsidian Pro Bundle](https://formchime.com/obsidian-bundle/) (6 plugins, US$39 once), which includes Passagewise Pro. Bought separately, the six Pro licenses are US$76.
 
 See how all seven plugins fit together in order (01–07): [FormChime Obsidian Workflow](https://formchime.com/obsidian-workflow/).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- The Get Passagewise Pro row and the bundle row in More from FormChime now offer the Obsidian Pro Bundle as a clear alternative: six Pro licenses, including Passagewise Pro, US$39 once. Buying Passagewise Pro on its own stays US$12. The README says the same.
+
 ## 0.4.2
 
 - Settings adds a More from FormChime section with plain links to Importwise, Binderwise, Sheetwise, Docxwise and Streakwise, plus the US$39 six-plugin bundle (Passagewise, Importwise, Binderwise, Sheetwise, Streakwise and Docxwise; US$39 once instead of US$76).
