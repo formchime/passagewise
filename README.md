@@ -126,9 +126,13 @@ npm run build
 
 `isDesktopOnly` is `false`. Source under `src/` does not use Node or Electron APIs. Kobo import reads SQLite directly in JavaScript (no WASM).
 
+## Support
+
+Email support@formchime.com.
+
 ## Other FormChime plugins
 
-Step by step, with screenshots: [How to import Kobo highlights into Obsidian](https://formchime.com/kobo-highlights-to-obsidian/). Kindle steps: [How to import Kindle highlights into Obsidian](https://formchime.com/kindle-highlights-to-obsidian/).
+Step by step, with screenshots: [How to import Kobo highlights into Obsidian](https://formchime.com/kobo-highlights-to-obsidian/). Kindle steps: [How to import Kindle highlights into Obsidian](https://formchime.com/kindle-highlights-to-obsidian/). KOReader steps: [How to import KOReader highlights into Obsidian](https://formchime.com/koreader-highlights-to-obsidian/). Moon+ Reader steps: [How to import Moon+ Reader highlights into Obsidian](https://formchime.com/moonreader-highlights-to-obsidian/).
 
 Other plugins from FormChime, each with a free version:
 
