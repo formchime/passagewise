@@ -21,6 +21,10 @@ import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
 import { DONT_SHOW_AGAIN_LABEL, TEMPLATE_OFFER_FEATURE, proPromptVisible, renderCrossPluginLine, renderTemplateOffer, templateOfferText } from './proMoments';
 import { OPEN_PRO_SETTINGS_LABEL, PRO_IMPORT_FEATURE, PRO_SECTION_CLASS, UPGRADE_COMMAND_ID, UPGRADE_COMMAND_NAME, openPluginProSettings, proConsentIsShown, proImportNoticeText, scrollProSectionIntoView, upgradeCommandVisible } from './proEntry';
+import {
+	OBSIDIAN_BUNDLE_URL, appendBundleButton, renderComparisonTable, renderLicenseFeedback,
+	renderMilestoneNotice, shouldShowMilestoneOffer,
+} from './upgradeUi';
 
 interface Settings {
 	folder: string;
@@ -39,6 +43,8 @@ interface Settings {
 	templateOfferDismissed: boolean;
 	/** The Pro-format preview prompt was turned off with "Don't show again". */
 	proFormatOfferDismissed: boolean;
+	freeUseCount: number;
+	milestoneOfferDismissed: boolean;
 	license: LicenseCache;
 	index: BookIndex;
 }
@@ -55,6 +61,8 @@ const DEFAULTS: Settings = {
 	noteTags: '',
 	templateOfferDismissed: false,
 	proFormatOfferDismissed: false,
+	freeUseCount: 0,
+	milestoneOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 	index: {},
 };
@@ -534,6 +542,29 @@ export default class PassagewisePlugin extends Plugin {
 				dismiss: () => { summary.hide(); this.settings.templateOfferDismissed = true; void this.saveSettings(); },
 			});
 		}
+		if (!this.isPro() && report.changedPaths.length > 0) {
+			this.settings.freeUseCount = (this.settings.freeUseCount ?? 0) + 1;
+			if (!templateOffer && shouldShowMilestoneOffer({
+				isPro: false,
+				dismissed: this.settings.milestoneOfferDismissed,
+				freeUseCount: this.settings.freeUseCount,
+				threshold: 3,
+			})) {
+				this.settings.milestoneOfferDismissed = true;
+				const mFrag = createFragment();
+				let mNotice: Notice | undefined;
+				renderMilestoneNotice(mFrag, {
+					text: "You've imported highlights 3 times with Passagewise. Pro adds Kobo, KOReader & Moon+ Reader imports plus custom note templates — US$12 once, or all 6 FormChime plugins for US$39.",
+					proLabel: 'Get Passagewise Pro',
+				}, {
+					openPro: () => { mNotice?.hide(); this.openProSettings(); },
+					openBundle: () => { mNotice?.hide(); window.open(OBSIDIAN_BUNDLE_URL); },
+					dismiss: () => { mNotice?.hide(); },
+				});
+				mNotice = new Notice(mFrag, 14000);
+			}
+			void this.saveSettings();
+		}
 		if (this.lastImportNotes.length > 1) {
 			new ImportResultModal(this.app, this.lastImportNotes, (path) => { void this.openImportedNote(path, report.firstNewLine[path]); }).open();
 		} else if (this.settings.openAfter && report.changedPaths[0]) {
@@ -770,6 +801,28 @@ class PassagewiseSettingTab extends PluginSettingTab {
 			} });
 
 		const offerState = (): ProOfferState => ({ pro, checkoutReady: CHECKOUT_READY, gate: this.buyGate?.current ?? 'unknown' });
+		if (!pro) {
+			rows.push({
+				name: 'Free vs Pro',
+				build: (st) => {
+					renderComparisonTable(st.infoEl, {
+						proTitle: 'Passagewise Pro (US$12 once)',
+						freeItems: [
+							'Kindle My Clippings.txt & Kindle HTML imports',
+							'Automatic duplicate detection',
+							'Safe append without overwriting your notes',
+							'Desktop & mobile, works offline',
+						],
+						proItems: [
+							'Kobo (KoboReader.sqlite) highlight imports',
+							'KOReader (.lua / JSON) highlight imports',
+							'Moon+ Reader (.mrexpt / TXT) imports',
+							'Custom book, highlight & frontmatter templates',
+						],
+					});
+				},
+			});
+		}
 		const buyRows: Row[] = [
 			{ name: 'Passagewise Pro', desc: 'Adds Kobo and KOReader imports. US$12 once. Not on sale yet.',
 				visible: () => proOfferVisible('not-on-sale', offerState()) },
@@ -791,9 +844,11 @@ class PassagewiseSettingTab extends PluginSettingTab {
 						this.paidGuidance,
 						() => { showPaidGuidance(st.infoEl); },
 					), openUrl);
+					const bundleRow = appendBundleButton(st.infoEl, openUrl);
 					if (this.paidGuidance.visible) showPaidGuidance(st.infoEl);
 					return () => {
 						block.remove();
+						bundleRow.remove();
 						const hint = st.infoEl.querySelector(`.${PAID_HINT_CLASS}`);
 						if (hint) hint.remove();
 					};
@@ -812,10 +867,30 @@ class PassagewiseSettingTab extends PluginSettingTab {
 				.addButton((b) => b.setButtonText('Activate').setCta().onClick(async () => {
 					if (!this.keyDraft) { new Notice('Paste your license key first.'); return; }
 					b.setDisabled(true);
-					await lic.activate(this.keyDraft, this.plugin.deviceLabel);
-					this.refresh();
+					try {
+						await lic.activate(this.keyDraft, this.plugin.deviceLabel);
+						if (lic.isPro()) new Notice('Passagewise Pro activated! All Pro features are now unlocked.');
+						else new Notice(`Couldn't activate license key: ${lic.state.message || 'Please check the key and try again.'}`, 8000);
+					} finally {
+						b.setDisabled(false);
+						this.refresh();
+					}
 				}))
-				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); this.refresh(); })) });
+				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); new Notice('License key removed.'); this.refresh(); })) });
+		if (pro || lic.state.status === 'invalid' || (lic.state.key && lic.state.message)) {
+			rows.push({
+				name: 'License status',
+				build: (st) => {
+					renderLicenseFeedback(st.infoEl, {
+						isPro: pro,
+						status: lic.state.status,
+						message: lic.state.message ?? '',
+						graceDaysLeft: lic.graceDaysLeft(),
+						hasKey: !!lic.state.key,
+					});
+				},
+			});
+		}
 		if (keyFirst) rows.push(...buyRows);
 		return rows;
 	}

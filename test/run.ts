@@ -1412,10 +1412,10 @@ jobs.push(test('Get Pro row: bundle line only when Pro is off and the region all
 		}
 	}
 	eq(requestCalls, 3, 'region and license HTTP calls are unchanged');
-	eq(opens, 3, 'checkout, terms, privacy, and the bundle link share one window.open; the More from FormChime rows add one plugin-link open and one bundle-row open');
+	eq(opens, 4, 'checkout, terms, privacy, bundle, More from FormChime, and milestone notice opens');
 	eq(fetches, 0);
 	const bundleFiles = files.filter((file) => readFileSync(file, 'utf8').includes('obsidian-bundle'));
-	eq(bundleFiles.length, 2);
+	eq(bundleFiles.length, 3);
 	assert(bundleFiles.some((f) => f.endsWith('proOffer.ts')) && bundleFiles.some((f) => f.endsWith('main.ts')));
 }));
 
@@ -1652,7 +1652,7 @@ jobs.push(test('Preview and last-import commands are wired; Kindle stays free an
 	assert(mainSrc.includes('renderCrossPluginLine'), 'the locked preview can show the cross-plugin line');
 	const manifest = JSON.parse(readFileSync(join(process.cwd(), 'manifest.json'), 'utf8')) as { isDesktopOnly: boolean; version: string; author: string; authorUrl: string };
 	eq(manifest.isDesktopOnly, false);
-	eq(manifest.version, '0.4.3');
+	eq(manifest.version, '0.4.4');
 	eq(manifest.author, 'FormChime');
 	eq(manifest.authorUrl, 'https://github.com/formchime');
 	assert(!isProFormat(parseImport(fixture('clippings-en.txt'), 'My Clippings.txt').format));
